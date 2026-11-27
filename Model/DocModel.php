@@ -15,7 +15,7 @@ class DocModel extends Base
 
     public function create(?int $projectId, array $fields, int $userId): int
     {
-        return $this->write(function () use ($projectId, $fields, $userId): int {
+        return $this->transaction(function () use ($projectId, $fields, $userId): int {
             $now = ($this->primerClock)();
             $docId = $this->insertDoc($projectId, $fields, $userId, $now);
             (new AttachmentModel($this->container))->attachDefault($docId, $projectId, $userId, $now);
@@ -26,7 +26,7 @@ class DocModel extends Base
 
     public function save(int $docId, string $body, array $fields, int $userId, int $expectedRevision): int
     {
-        return $this->write(function () use ($docId, $body, $fields, $userId, $expectedRevision): int {
+        return $this->transaction(function () use ($docId, $body, $fields, $userId, $expectedRevision): int {
             $doc = $this->lockRevision($docId, $expectedRevision);
 
             return $this->updateDoc($doc, $body, $fields, $userId, ($this->primerClock)());
@@ -44,7 +44,7 @@ class DocModel extends Base
         int $validFrom,
         ?int $validUntil
     ): int {
-        return $this->write(function () use ($projectId, $docId, $fields, $userId, $expectedRevision, $desired, $validFrom, $validUntil): int {
+        return $this->transaction(function () use ($projectId, $docId, $fields, $userId, $expectedRevision, $desired, $validFrom, $validUntil): int {
             $now = ($this->primerClock)();
             $doc = $docId === null ? null : $this->lockRevision($docId, $expectedRevision);
             if (($doc === null && $expectedRevision !== 0)
@@ -191,10 +191,12 @@ class DocModel extends Base
 
     public function remove(int $docId): bool
     {
-        $now = ($this->primerClock)();
+        return $this->transaction(function () use ($docId): bool {
+            $now = ($this->primerClock)();
 
-        return $this->query('UPDATE primer_docs SET is_removed = 1, removed_at = ?, updated_at = ?
-            WHERE id = ? AND is_removed = 0', [$now, $now, $docId])->rowCount() === 1;
+            return $this->query('UPDATE primer_docs SET is_removed = 1, removed_at = ?, updated_at = ?
+                WHERE id = ? AND is_removed = 0', [$now, $now, $docId])->rowCount() === 1;
+        });
     }
 
     public function invalidate(int $docId, int $userId, string $reason): void
@@ -297,9 +299,14 @@ class DocModel extends Base
         return $statement;
     }
 
-    private function write(callable $operation): int
+    /** Runs a doc write, joining the transaction when composing several Primer writes. */
+    public function transaction(callable $operation): mixed
     {
         $pdo = $this->db->getConnection();
+        if ($pdo->inTransaction()) {
+            return $operation();
+        }
+
         // Serialize title checks with writes, even in a namespace that has no docs yet.
         $mysqlLock = "CONCAT('primer-docs:', SHA1(DATABASE()))";
         if (DB_DRIVER === 'mysql' && (int) $pdo->query("SELECT GET_LOCK($mysqlLock, 10)")->fetchColumn() !== 1) {

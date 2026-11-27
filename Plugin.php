@@ -33,6 +33,11 @@ class Plugin extends Base
             $this->route->addRoute($path, 'ContextController', $action, 'Primer');
         }
 
+        $notes = 'primer/project/:project_id/notes/:scope_type/:scope_id';
+        foreach (['panel' => $notes, 'promote' => $notes.'/promote', 'remove' => $notes.'/remove'] as $action => $path) {
+            $this->route->addRoute($path, 'NoteController', $action, 'Primer');
+        }
+
         $access = new Access($this->container);
         foreach (['template:project:dropdown', 'template:project-header:view-switcher', 'template:project:sidebar'] as $hook) {
             $this->helper->hook->attachCallable($hook, 'Primer:project/menu_item', fn (array $project): array => [
@@ -40,6 +45,16 @@ class Plugin extends Base
                 'showIcon' => $hook !== 'template:project:sidebar',
             ]);
         }
+
+        $notesMenu = function (int $projectId, string $type, int $id) use ($access): array {
+            return ['menuScope' => $access->can((int) $this->userSession->getId(), $projectId, 'read')
+                ? ['project_id' => $projectId, 'scope_type' => $type, 'scope_id' => $id]
+                : []];
+        };
+        $this->helper->hook->attachCallable('template:project:sidebar', 'Primer:note/panel',
+            static fn (array $project): array => $notesMenu((int) $project['id'], 'project', (int) $project['id']));
+        $this->helper->hook->attachCallable('template:task:sidebar:information', 'Primer:note/panel',
+            static fn (array $task): array => $notesMenu((int) $task['project_id'], 'task', (int) $task['id']));
 
         if (isset($this->container['api'])) {
             $procedure = new PrimerProcedure(new PrimerApiModel($this->container));
