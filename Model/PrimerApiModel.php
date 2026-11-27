@@ -100,7 +100,9 @@ final class PrimerApiModel extends Base
             'revision' => (int) $revision['number'],
             'hash' => $revision['hash'],
             'frontmatter' => $this->frontmatter($doc, $attachments->liveAt($docId, ($this->primerClock)())),
-            'body' => $revision['body'],
+            'body' => $doc['kind'] === 'notes'
+                ? NoteModel::UNVERIFIED_HEADER."\n\n".$revision['body']
+                : $revision['body'],
         ];
     }
 
@@ -137,6 +139,22 @@ final class PrimerApiModel extends Base
         }
 
         return $rows;
+    }
+
+    public function appendNote(mixed $scopeType, mixed $scopeId, mixed $body, mixed $expectedRevision): array
+    {
+        $userId = $this->requireUser();
+        if (!is_string($scopeType) || !is_string($body)) {
+            throw new InvalidArgumentException('scope_type and body must be strings.');
+        }
+
+        return (new NoteModel($this->container))->append(
+            $scopeType,
+            $this->integer($scopeId, 'scope_id'),
+            $body,
+            $this->integer($expectedRevision, 'expected_revision'),
+            $userId
+        );
     }
 
     public function unavailable(): never

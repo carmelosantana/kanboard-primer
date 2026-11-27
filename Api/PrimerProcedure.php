@@ -31,9 +31,9 @@ final class PrimerProcedure
         return $this->model->listDocs($project_id, $query);
     }
 
-    public function contextNoteAppend($scope_type, $scope_id, $body, $expected_revision = 0): never
+    public function contextNoteAppend($scope_type, $scope_id, $body, $expected_revision = 0): array
     {
-        $this->model->unavailable();
+        return $this->model->appendNote($scope_type, $scope_id, $body, $expected_revision);
     }
 
     public function contextExport($project_id): never
