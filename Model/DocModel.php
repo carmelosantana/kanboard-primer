@@ -11,23 +11,13 @@ use Throwable;
 
 class DocModel extends Base
 {
+    public const INVALIDATED_END_DATE = 1;
+
     public function create(?int $projectId, array $fields, int $userId): int
     {
         return $this->write(function () use ($projectId, $fields, $userId): int {
             $now = ($this->primerClock)();
-            $metadata = $this->validateFields($fields + [
-                'title' => '',
-                'description' => '',
-                'tier' => 'optional',
-                'replaces_id' => null,
-            ], $projectId);
-            $this->query("INSERT INTO primer_docs
-                (title, description, tier, replaces_id, project_id, kind, current_revision,
-                 valid_from, creator_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, 'curated', 1, ?, ?, ?, ?)",
-                [...$metadata, $projectId, $now, $userId, $now, $now]);
-            $docId = (int) $this->db->getLastId();
-            $this->insertRevision($docId, 1, $fields['body'] ?? '', $userId, $now);
+            $docId = $this->insertDoc($projectId, $fields, $userId, $now);
             (new AttachmentModel($this->container))->attachDefault($docId, $projectId, $userId, $now);
 
             return $docId;
@@ -37,30 +27,138 @@ class DocModel extends Base
     public function save(int $docId, string $body, array $fields, int $userId, int $expectedRevision): int
     {
         return $this->write(function () use ($docId, $body, $fields, $userId, $expectedRevision): int {
-            $sql = 'SELECT * FROM primer_docs WHERE id = ?';
-            if (DB_DRIVER !== 'sqlite') {
-                $sql .= ' FOR UPDATE';
-            }
-            $doc = $this->query($sql, [$docId])->fetch(PDO::FETCH_ASSOC);
-            if ($doc === false) {
-                throw new InvalidArgumentException('Doc not found.');
-            }
-            $currentRevision = (int) $doc['current_revision'];
-            if ($currentRevision !== $expectedRevision) {
-                throw new RevisionConflict($currentRevision);
-            }
+            $doc = $this->lockRevision($docId, $expectedRevision);
 
-            $projectId = $doc['project_id'] === null ? null : (int) $doc['project_id'];
-            $metadata = $this->validateFields($fields + $doc, $projectId, $docId);
-            $now = ($this->primerClock)();
-            $nextRevision = $currentRevision + 1;
-            $this->insertRevision($docId, $nextRevision, $body, $userId, $now);
-            $this->query('UPDATE primer_docs SET title = ?, description = ?, tier = ?, replaces_id = ?,
-                current_revision = ?, updated_at = ? WHERE id = ?',
-                [...$metadata, $nextRevision, $now, $docId]);
-
-            return $nextRevision;
+            return $this->updateDoc($doc, $body, $fields, $userId, ($this->primerClock)());
         });
+    }
+
+    /** Saves the editor's revision, validity and attachments within the same doc write. */
+    public function saveCurated(
+        int $projectId,
+        ?int $docId,
+        array $fields,
+        int $userId,
+        int $expectedRevision,
+        ?array $desired,
+        int $validFrom,
+        ?int $validUntil
+    ): int {
+        return $this->write(function () use ($projectId, $docId, $fields, $userId, $expectedRevision, $desired, $validFrom, $validUntil): int {
+            $now = ($this->primerClock)();
+            $doc = $docId === null ? null : $this->lockRevision($docId, $expectedRevision);
+            if (($doc === null && $expectedRevision !== 0)
+                || ($doc !== null && ((int) $doc['project_id'] !== $projectId || $doc['kind'] !== 'curated' || (int) $doc['is_removed'] !== 0))) {
+                throw new InvalidArgumentException('Invalid doc for this editor.');
+            }
+
+            $currentUntil = isset($doc['valid_until']) ? (int) $doc['valid_until'] : null;
+            $validityChanged = $validFrom !== (int) ($doc['valid_from'] ?? $now) || $validUntil !== $currentUntil;
+            if (isset($doc['invalidated_by']) && $validUntil !== $currentUntil) {
+                throw new InvalidArgumentException('Invalidated docs keep their end date.', self::INVALIDATED_END_DATE);
+            }
+            if ($validityChanged && $validUntil !== null && $validUntil < $validFrom) {
+                throw new InvalidArgumentException('Invalid validity window.');
+            }
+
+            $attachments = new AttachmentModel($this->container);
+            $current = [];
+            if ($docId !== null) {
+                foreach ($attachments->liveAt($docId, $now) as $row) {
+                    $current[$row['scope_type'].':'.$row['scope_id']] = $row;
+                }
+            }
+            $target = $current;
+            if ($desired !== null) {
+                $target = [];
+                foreach ($desired as $key => $row) {
+                    $type = $row['scope_type'];
+                    $scope = isset($current[$key]) ? $current[$key]['scope_id']
+                        : $attachments->validateScope($projectId, $type, $row['scope_id'] ?? null);
+                    $target[$type.':'.$scope] = ['scope_type' => $type, 'scope_id' => $scope];
+                }
+            }
+            if ($target === [] && ($docId !== null || $desired !== null)) {
+                throw new InvalidArgumentException('A doc must have at least one attachment.');
+            }
+
+            if ($docId === null) {
+                $docId = $this->insertDoc($projectId, $fields, $userId, $now);
+                if ($desired === null) {
+                    $attachments->attachDefault($docId, $projectId, $userId, $now);
+                }
+            } else {
+                $this->updateDoc($doc, $fields['body'], $fields, $userId, $now);
+            }
+            if ($validityChanged) {
+                $this->setValidity($docId, $validFrom, $validUntil, $now);
+            }
+            foreach (array_diff_key($target, $current) as $row) {
+                $attachments->attach($docId, $row['scope_type'], $row['scope_id'], $userId);
+            }
+            foreach (array_diff_key($current, $target) as $row) {
+                $attachments->detach((int) $row['id']);
+            }
+
+            return $docId;
+        });
+    }
+
+    private function setValidity(int $docId, int $validFrom, ?int $validUntil, int $now): void
+    {
+        $this->query('UPDATE primer_docs SET valid_from = ?, valid_until = ?, updated_at = ? WHERE id = ?',
+            [$validFrom, $validUntil, $now, $docId]);
+    }
+
+    private function insertDoc(?int $projectId, array $fields, int $userId, int $now): int
+    {
+        $metadata = $this->validateFields($fields + [
+            'title' => '',
+            'description' => '',
+            'tier' => 'optional',
+            'replaces_id' => null,
+        ], $projectId);
+        $this->query("INSERT INTO primer_docs
+            (title, description, tier, replaces_id, project_id, kind, current_revision,
+             valid_from, creator_id, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, 'curated', 1, ?, ?, ?, ?)",
+            [...$metadata, $projectId, $now, $userId, $now, $now]);
+        $docId = (int) $this->db->getLastId();
+        $this->insertRevision($docId, 1, $fields['body'] ?? '', $userId, $now);
+
+        return $docId;
+    }
+
+    private function lockRevision(int $docId, int $expectedRevision): array
+    {
+        $sql = 'SELECT * FROM primer_docs WHERE id = ?';
+        if (DB_DRIVER !== 'sqlite') {
+            $sql .= ' FOR UPDATE';
+        }
+        $doc = $this->query($sql, [$docId])->fetch(PDO::FETCH_ASSOC);
+        if ($doc === false) {
+            throw new InvalidArgumentException('Doc not found.');
+        }
+        $currentRevision = (int) $doc['current_revision'];
+        if ($currentRevision !== $expectedRevision) {
+            throw new RevisionConflict($currentRevision);
+        }
+
+        return $doc;
+    }
+
+    private function updateDoc(array $doc, string $body, array $fields, int $userId, int $now): int
+    {
+        $docId = (int) $doc['id'];
+        $projectId = $doc['project_id'] === null ? null : (int) $doc['project_id'];
+        $metadata = $this->validateFields($fields + $doc, $projectId, $docId);
+        $nextRevision = (int) $doc['current_revision'] + 1;
+        $this->insertRevision($docId, $nextRevision, $body, $userId, $now);
+        $this->query('UPDATE primer_docs SET title = ?, description = ?, tier = ?, replaces_id = ?,
+            current_revision = ?, updated_at = ? WHERE id = ?',
+            [...$metadata, $nextRevision, $now, $docId]);
+
+        return $nextRevision;
     }
 
     /** Returns the doc metadata with the selected revision row under the revision key. */

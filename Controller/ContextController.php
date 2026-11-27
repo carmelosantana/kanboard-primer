@@ -9,10 +9,10 @@ use Kanboard\Controller\BaseController;
 use Kanboard\Core\Controller\AccessForbiddenException;
 use Kanboard\Plugin\Primer\Model\Access;
 use Kanboard\Plugin\Primer\Model\AttachmentModel;
+use Kanboard\Plugin\Primer\Model\DocModel;
 use Kanboard\Plugin\Primer\Model\PrimerApiModel;
 use Kanboard\Plugin\Primer\Model\RevisionConflict;
 use Kanboard\Plugin\Primer\Model\SecretLint;
-use Throwable;
 
 class ContextController extends BaseController
 {
@@ -131,49 +131,30 @@ class ContextController extends BaseController
                 $submitted = $this->request->getRawValue('attachments');
                 $current = $this->attachmentSet($currentRows);
                 $desired = $submitted === null ? $current : $this->attachmentSet($submitted);
-                $add = array_diff_key($desired, $current);
-                $remove = array_diff_key($current, $desired);
-                if (($add !== [] || $remove !== []) && !$canAttach) {
+                $attachmentsChanged = array_diff_key($desired, $current) !== [] || array_diff_key($current, $desired) !== [];
+                if ($attachmentsChanged && !$canAttach) {
                     throw new AccessForbiddenException();
                 }
                 $rows = array_values($desired);
-                foreach ($add as $row) {
-                    $this->validateAttachment($row, $projectId);
+                if ($desired === []) {
+                    throw new InvalidArgumentException();
                 }
 
                 $expected = $this->integer($this->request->getRawValue('expected_revision'), 0);
-                $currentFrom = (int) ($doc['valid_from'] ?? $now);
-                $currentUntil = isset($doc['valid_until']) ? (int) $doc['valid_until'] : null;
-                $validFrom = $this->date($values['valid_from']) ?? $currentFrom;
+                $validFrom = $this->date($values['valid_from']) ?? (int) ($doc['valid_from'] ?? $now);
                 $validUntil = $this->date($values['valid_until']);
-                $validityChanged = $validFrom !== $currentFrom || $validUntil !== $currentUntil;
-                if ($validityChanged && $validUntil !== null && $validUntil < $validFrom) {
-                    throw new InvalidArgumentException();
-                }
-                $fields = array_intersect_key($values, array_flip(['title', 'description', 'tier', 'replaces_id']));
+                $fields = array_intersect_key($values, array_flip(['title', 'description', 'tier', 'body', 'replaces_id']));
                 $fields['replaces_id'] = $fields['replaces_id'] === '' ? null : $this->integer($fields['replaces_id'], 1);
-                if ($docId === null) {
-                    if ($expected !== 0) {
-                        throw new InvalidArgumentException();
-                    }
-                    $savedId = $this->primerDocModel->create($projectId, $fields + ['body' => $values['body']], $userId);
-                    $revision = 1;
-                } else {
-                    $savedId = $docId;
-                    $revision = $this->primerDocModel->save($docId, $values['body'], $fields, $userId, $expected);
-                }
-
-                $attachmentsChanged = $add !== [] || $remove !== [];
-                if ($attachmentsChanged || $validityChanged) {
-                    $this->saveScope(
-                        $attachmentModel,
-                        $savedId,
-                        $revision,
-                        $attachmentsChanged ? $desired : null,
-                        $validityChanged ? [$validFrom, $validUntil] : null,
-                        $userId
-                    );
-                }
+                $this->primerDocModel->saveCurated(
+                    $projectId,
+                    $docId,
+                    $fields,
+                    $userId,
+                    $expected,
+                    $attachmentsChanged ? $desired : null,
+                    $validFrom,
+                    $validUntil
+                );
 
                 $this->flash->success(t('Context doc saved.'));
                 session_set('primer_lint_'.$projectId, $warnings);
@@ -183,11 +164,13 @@ class ContextController extends BaseController
                 return;
             } catch (RevisionConflict $conflict) {
                 $status = 409;
-                $values['expected_revision'] = $conflict->currentRevision;
+                $values['expected_revision'] = $docId === null ? 0 : $conflict->currentRevision;
                 $error = t('This doc changed since you opened it (now r%d). Your text is kept below.', $conflict->currentRevision);
-            } catch (InvalidArgumentException) {
+            } catch (InvalidArgumentException $invalid) {
                 $status = 400;
-                $error = t('Check the title, description, replacement, validity and attachment scopes, then try again.');
+                $error = $invalid->getCode() === DocModel::INVALIDATED_END_DATE
+                    ? t('Invalidated docs keep their end date')
+                    : t('Check the title, description, replacement, validity and attachment scopes, then try again.');
             }
         }
 
@@ -224,67 +207,6 @@ class ContextController extends BaseController
             $set[$type.':'.$id] = $row;
         }
         return $set;
-    }
-
-    private function validateAttachment(array $row, int $projectId): void
-    {
-        $type = $row['scope_type'];
-        $scope = (string) ($row['scope_id'] ?? '');
-        if ($type === 'tag' && trim($scope) !== '' && mb_strlen($scope, 'UTF-8') <= 255) {
-            return;
-        }
-
-        $id = $this->integer($scope, 1);
-        $owner = match ($type) {
-            'project' => $id,
-            'swimlane' => $this->swimlaneModel->getById($id)['project_id'] ?? null,
-            'task' => $this->taskFinderModel->getById($id)['project_id'] ?? null,
-            'column' => $this->columnModel->getById($id)['project_id'] ?? null,
-            'category' => $this->categoryModel->getById($id)['project_id'] ?? null,
-            default => null,
-        };
-        if ((int) $owner !== $projectId) {
-            throw new InvalidArgumentException();
-        }
-    }
-
-    private function saveScope(
-        AttachmentModel $attachments,
-        int $docId,
-        int $revision,
-        ?array $desired,
-        ?array $validity,
-        int $userId
-    ): void {
-        $pdo = $this->db->getConnection();
-        $pdo->beginTransaction();
-        try {
-            // Lock the doc before comparing its revision and changing scope.
-            $lock = $pdo->prepare('UPDATE primer_docs SET current_revision = current_revision WHERE id = ?');
-            $lock->execute([$docId]);
-            $table = $this->db->table('primer_docs')->eq('id', $docId);
-            $currentRevision = (int) $table->findOneColumn('current_revision');
-            if ($currentRevision !== $revision) {
-                throw new RevisionConflict($currentRevision);
-            }
-            if ($desired !== null) {
-                $current = $this->attachmentSet($attachments->liveAt($docId, ($this->primerClock)()));
-                foreach (array_diff_key($desired, $current) as $row) {
-                    $attachments->attach($docId, $row['scope_type'], $row['scope_id'] ?? null, $userId);
-                }
-                foreach (array_diff_key($current, $desired) as $row) {
-                    $attachments->detach((int) $row['id']);
-                }
-            }
-            if ($validity !== null) {
-                $update = $pdo->prepare('UPDATE primer_docs SET valid_from = ?, valid_until = ? WHERE id = ?');
-                $update->execute([...$validity, $docId]);
-            }
-            $pdo->commit();
-        } catch (Throwable $error) {
-            $pdo->rollBack();
-            throw $error;
-        }
     }
 
     private function integer(mixed $value, int $min): int

@@ -5,6 +5,7 @@ use Kanboard\Core\Http\Request;
 use Kanboard\Core\Http\Response;
 use Kanboard\Plugin\Primer\Controller\ContextController;
 use Kanboard\Plugin\Primer\Model\AttachmentModel;
+use Kanboard\Plugin\Primer\Model\RevisionConflict;
 use KanboardTests\units\Base;
 
 require_once __DIR__.'/PrimerHarness.php';
@@ -32,8 +33,8 @@ final class ContextControllerTest extends Base
 
         [$status, $html] = $this->visit('viewer', 'primer/project/'.$this->project);
         $this->assertSame(200, $status);
-        $this->assertMatchesRegularExpression('~<h2>Global</h2>.*Suite Guide~s', $html);
-        $this->assertMatchesRegularExpression('~<h2>Swimlane</h2>.*primer-doc--expired.*Design Guide~s', $html);
+        $this->assertMatchesRegularExpression('~<h3>Global</h3>.*Suite Guide~s', $html);
+        $this->assertMatchesRegularExpression('~<h3>Swimlane</h3>.*primer-doc--expired.*Design Guide~s', $html);
         $this->assertMatchesRegularExpression('~primer-doc--expired[^>]*>\s*<td>\s*Expired Guide~', $html);
         $this->assertStringContainsString('always', $html);
         $this->assertStringContainsString('swimlane:'.$this->swimlanes['Design'], $html);
@@ -129,6 +130,89 @@ final class ContextControllerTest extends Base
         $this->assertStringContainsString('My &lt;draft&gt;', $html);
         $this->assertMatchesRegularExpression('/name="expected_revision"[^>]*value="2"/', $html);
         $this->assertSame('Other edit', $this->container['primerDocModel']->get($id)['revision']['body']);
+    }
+
+    public function testManagerCannotSaveWithoutAttachments(): void
+    {
+        $id = $this->doc('Original', $this->project);
+        $db = $this->container['db'];
+        $model = $this->container['primerDocModel'];
+        $original = $model->get($id);
+        $attachments = $this->attachments()->liveAt($id, self::NOW);
+        $submitted = ['attachments' => [['scope_type' => '', 'scope_id' => '']], 'body' => 'Retained draft'];
+
+        foreach (["primer/doc/$id/edit" => '1', 'primer/project/'.$this->project.'/new' => '0'] as $path => $revision) {
+            [$status, $html] = $this->visit('manager', $path, $submitted + ['expected_revision' => $revision] + $this->form());
+            $this->assertSame(400, $status);
+            $this->assertStringContainsString('Retained draft', $html);
+            $this->assertStringContainsString('Check the title, description, replacement, validity and attachment scopes', $html);
+            $this->assertSame(1, $db->table('primer_docs')->count());
+            $this->assertSame(1, $db->table('primer_revisions')->count());
+            $this->assertSame($original, $model->get($id));
+            $this->assertSame($attachments, $this->attachments()->liveAt($id, self::NOW));
+        }
+    }
+
+    public function testAttachmentConflictRollsBackEditAndCreate(): void
+    {
+        if (DB_DRIVER !== 'sqlite') {
+            $this->markTestSkipped('Uses a SQLite function to inject a revision conflict during attachment insertion.');
+        }
+
+        $id = $this->doc('Original', $this->project);
+        $db = $this->container['db'];
+        $model = $this->container['primerDocModel'];
+        $original = $model->get($id);
+        $attachments = $this->attachments()->liveAt($id, self::NOW);
+        $pdo = $db->getConnection();
+        $pdo->sqliteCreateFunction('primer_test_conflict', static fn () => throw new RevisionConflict(1), 0);
+        $pdo->exec("CREATE TEMP TRIGGER primer_test_attachment_conflict BEFORE INSERT ON primer_attachments
+            WHEN NEW.scope_type = 'swimlane' BEGIN SELECT primer_test_conflict(); END");
+        $submitted = [
+            'attachments' => [['scope_type' => 'swimlane', 'scope_id' => (string) $this->swimlanes['Design']]],
+            'valid_until' => gmdate('Y-m-d\TH:i:s', self::NOW + 60),
+        ];
+
+        foreach (["primer/doc/$id/edit" => '1', 'primer/project/'.$this->project.'/new' => '0'] as $path => $revision) {
+            [$status, $html] = $this->visit('manager', $path, $submitted + ['expected_revision' => $revision] + $this->form());
+            $this->assertSame(409, $status);
+            $this->assertStringContainsString('Your text is kept below.', $html);
+            $this->assertSame(1, $db->table('primer_docs')->count());
+            $this->assertSame(1, $db->table('primer_revisions')->count());
+            $this->assertSame(1, $db->table('primer_attachments')->count());
+            $this->assertSame($original, $model->get($id));
+            $this->assertSame($attachments, $this->attachments()->liveAt($id, self::NOW));
+        }
+    }
+
+    public function testValidityEditUpdatesTimestampAndPreservesInvalidation(): void
+    {
+        $id = $this->doc('Original', $this->project);
+        $model = $this->container['primerDocModel'];
+        $now = self::NOW + 60;
+        $this->container['primerClock'] = $this->container->protect(static fn (): int => $now);
+        $path = "primer/doc/$id/edit";
+        [$status] = $this->visit('manager', $path, ['valid_until' => gmdate('Y-m-d\TH:i:s', $now + 60)] + $this->form());
+        $this->assertSame(302, $status);
+        $doc = $model->get($id);
+        $this->assertSame($now, (int) $doc['updated_at']);
+        $this->assertSame($now + 60, (int) $doc['valid_until']);
+
+        $model->invalidate($id, $this->users['manager'], 'Superseded');
+        $invalidated = $model->get($id);
+        foreach (['', gmdate('Y-m-d\TH:i:s', $now + 60)] as $end) {
+            [$status, $html] = $this->visit('manager', $path, [
+                'valid_until' => $end,
+                'expected_revision' => '2',
+            ] + $this->form());
+            $this->assertSame(400, $status);
+            $this->assertStringContainsString('Invalidated docs keep their end date', $html);
+            $this->assertSame($invalidated, $model->get($id));
+        }
+
+        [$status] = $this->visit('manager', $path, ['expected_revision' => '2'] + $this->form());
+        $this->assertSame(302, $status);
+        $this->assertSame($now, (int) $model->get($id)['valid_until']);
     }
 
     public function testSecretWarningIsDisplayedAfterSuccessfulSave(): void

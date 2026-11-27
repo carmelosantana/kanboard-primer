@@ -73,7 +73,7 @@ class AttachmentModel extends Base
             AND (removed_at IS NULL OR removed_at > ?) ORDER BY id', [$docId, $asOf, $asOf])->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    private function validateScope(?int $projectId, string $scopeType, int|string|null $scopeId): ?string
+    public function validateScope(?int $projectId, string $scopeType, int|string|null $scopeId): ?string
     {
         if ($scopeType === 'global' && $projectId === null && $scopeId === null) {
             return null;

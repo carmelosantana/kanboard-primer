@@ -20,7 +20,7 @@ $formatDate = static fn (int $date): string => gmdate('Y-m-d H:i:s', $date).' UT
 <?php endif ?>
 <?php foreach (array_filter($groups) as $layer => $docs): ?>
     <section class="primer-doc-group">
-        <h2><?= $labels[$layer] ?></h2>
+        <h3><?= $labels[$layer] ?></h3>
         <div class="table-list">
             <table>
                 <thead>
@@ -49,9 +49,6 @@ $formatDate = static fn (int $date): string => gmdate('Y-m-d H:i:s', $date).' UT
                                 <?php foreach ($doc['attachments'] as $attachment): ?>
                                     <div><?= $this->text->e($attachment['scope_type'].($attachment['scope_id'] === null ? '' : ':'.$attachment['scope_id'])) ?></div>
                                 <?php endforeach ?>
-                                <?php if ($doc['attachments'] === []): ?>
-                                    <?= t('Unattached') ?>
-                                <?php endif ?>
                             </td>
                             <td>
                                 <div><?= t('From %s', $formatDate($doc['valid_from'])) ?></div>
