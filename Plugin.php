@@ -38,6 +38,17 @@ class Plugin extends Base
             $this->route->addRoute($path, 'NoteController', $action, 'Primer');
         }
 
+        $this->route->addRoute('primer/task/:task_id/preview', 'PreviewController', 'show', 'Primer');
+        foreach ([
+            'index' => 'primer/admin',
+            'create' => 'primer/admin/new',
+            'edit' => 'primer/admin/doc/:doc_id/edit',
+            'preview' => 'primer/admin/preview',
+            'titles' => 'primer/admin/titles',
+        ] as $action => $path) {
+            $this->route->addRoute($path, 'AdminController', $action, 'Primer');
+        }
+
         $access = new Access($this->container);
         foreach (['template:project:dropdown', 'template:project-header:view-switcher', 'template:project:sidebar'] as $hook) {
             $this->helper->hook->attachCallable($hook, 'Primer:project/menu_item', fn (array $project): array => [
@@ -55,6 +66,15 @@ class Plugin extends Base
             static fn (array $project): array => $notesMenu((int) $project['id'], 'project', (int) $project['id']));
         $this->helper->hook->attachCallable('template:task:sidebar:information', 'Primer:note/panel',
             static fn (array $task): array => $notesMenu((int) $task['project_id'], 'task', (int) $task['id']));
+
+        $this->helper->hook->attachCallable('template:task:sidebar:information', 'Primer:task/sidebar',
+            fn (array $task): array => [
+                'canReadPrimer' => $access->can((int) $this->userSession->getId(), (int) $task['project_id'], 'read'),
+            ]);
+        $this->helper->hook->attachCallable('template:config:sidebar', 'Primer:admin/index',
+            fn (): array => [
+                'showPrimerSettingsLink' => $access->can((int) $this->userSession->getId(), null, 'global_curate'),
+            ]);
 
         if (isset($this->container['api'])) {
             $procedure = new PrimerProcedure(new PrimerApiModel($this->container));
