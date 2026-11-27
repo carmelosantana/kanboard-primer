@@ -12,6 +12,7 @@
                 {
                     "name": "get",
                     "procedure": "contextGet",
+                    "description": "as_of: past time, ISO 8601 or Unix seconds; omitted, null, 0 or empty = now",
                     "params": {
                         "required": [],
                         "optional": ["project_id", "swimlane_id", "task_id", "budget", "as_of"]

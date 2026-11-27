@@ -72,6 +72,28 @@ class ProcedureTest extends Base
         $this->assertSame([], $this->call('contextGet', ['project_id' => $this->project])['docs']);
     }
 
+    public function testContextGetDefaultsNullFieldsWhenTaskIsSupplied(): void
+    {
+        $scope = ['task_id' => $this->task($this->project)];
+        $this->assertSame($this->call('contextGet', $scope), $this->call('contextGet', $scope + [
+            'project_id' => null, 'swimlane_id' => null, 'budget' => null, 'as_of' => null,
+        ]));
+    }
+
+    public function testContextGetDefaultsNullTaskWhenProjectIsSupplied(): void
+    {
+        $scope = ['project_id' => $this->project];
+        $this->assertSame($this->call('contextGet', $scope), $this->call('contextGet', $scope + ['task_id' => null]));
+    }
+
+    public function testContextGetStillRequiresScopeWhenAllFieldsAreNull(): void
+    {
+        $omitted = $this->rpcError('contextGet', []);
+        $this->assertSame($omitted, $this->rpcError('contextGet', [
+            'project_id' => null, 'swimlane_id' => null, 'task_id' => null, 'budget' => null, 'as_of' => null,
+        ]));
+    }
+
     public function testContextGetExcludesFlagOnlyRemovalsFromLiveBundles(): void
     {
         $id = $this->doc('Runbook', body: 'Restart the worker.', tier: 'always');
@@ -244,6 +266,10 @@ class ProcedureTest extends Base
             'body' => 'Original',
         ], $old);
         $this->assertSame('Updated', $this->call('contextDocGet', ['doc_id' => $local])['body']);
+        $this->assertSame($this->call('contextDocGet', ['doc_id' => $local]), $this->call('contextDocGet', [
+            'doc_id' => $local, 'project_id' => null, 'title' => null, 'revision' => null,
+        ]));
+        $this->assertSame($old, $this->call('contextDocGet', $scope + ['title' => 'OPÉRATIONS', 'revision' => 1, 'doc_id' => null]));
         $this->assertSame($global, $this->call('contextDocGet', $scope + ['title' => 'shared GUIDE'])['id']);
         $this->assertSame($globalSameTitle, $this->call('contextDocGet', ['title' => 'opérations'])['id']);
         $this->assertNull($this->call('contextDocGet', $scope + ['title' => 'Opérations', 'revision' => 99]));
@@ -264,6 +290,7 @@ class ProcedureTest extends Base
         $scope = ['project_id' => $this->project];
 
         $rows = $this->call('contextDocList', $scope);
+        $this->assertSame($rows, $this->call('contextDocList', $scope + ['query' => null]));
         $this->assertSame([$id, $global], array_column($rows, 'id'));
         $this->assertSame($rows, $this->call('contextDocList', $scope + ['query' => 'blueprint']));
         $this->assertSame([], $this->call('contextDocList', $scope + ['query' => 'legacykeyword']));
@@ -341,6 +368,7 @@ class ProcedureTest extends Base
         $task = $this->task($this->project);
         $result = $this->call('contextNoteAppend', [
             'scope_type' => 'task', 'scope_id' => (string) $task, 'body' => 'Only the fetched note has this text.',
+            'expected_revision' => null,
         ]);
         $id = $result['doc_id'];
         $this->assertSame(['doc_id' => $id, 'revision' => 1], $result);
@@ -402,6 +430,7 @@ class ProcedureTest extends Base
             [['scope_type' => 'category']],
             [['scope_type' => []]],
             [['scope_id' => 0]],
+            [['scope_id' => null]],
             [['body' => []]],
             [['expected_revision' => -1]],
         ];

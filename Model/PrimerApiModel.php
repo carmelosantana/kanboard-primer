@@ -14,9 +14,9 @@ final class PrimerApiModel extends Base
     public function bundle(mixed $projectId, mixed $swimlaneId, mixed $taskId, mixed $budget, mixed $asOf): array
     {
         $userId = $this->requireUser();
-        $projectId = $this->integer($projectId, 'project_id');
-        $swimlaneId = $this->integer($swimlaneId, 'swimlane_id');
-        $taskId = $this->integer($taskId, 'task_id');
+        $projectId = $this->integer($projectId ?? 0, 'project_id');
+        $swimlaneId = $this->integer($swimlaneId ?? 0, 'swimlane_id');
+        $taskId = $this->integer($taskId ?? 0, 'task_id');
         $requestedProjectId = $projectId;
 
         if ($taskId !== 0) {
@@ -51,7 +51,7 @@ final class PrimerApiModel extends Base
             $scope['swimlane_id'] = $swimlaneId;
         }
 
-        $budget = $this->integer($budget, 'budget') ?: (int) $this->configModel->get('primer_default_budget', 8000);
+        $budget = $this->integer($budget ?? 0, 'budget') ?: (int) $this->configModel->get('primer_default_budget', 8000);
         $asOf = $this->timestamp($asOf);
         $now = ($this->primerClock)();
         if ($asOf !== null && ($asOf < 0 || $asOf > $now)) {
@@ -76,10 +76,11 @@ final class PrimerApiModel extends Base
     public function doc(mixed $docId, mixed $projectId, mixed $title, mixed $revision): ?array
     {
         $userId = $this->requireUser();
-        $docId = $this->integer($docId, 'doc_id');
-        $projectId = $this->integer($projectId, 'project_id') ?: null;
-        $revision = $this->integer($revision, 'revision') ?: null;
+        $docId = $this->integer($docId ?? 0, 'doc_id');
+        $projectId = $this->integer($projectId ?? 0, 'project_id') ?: null;
+        $revision = $this->integer($revision ?? 0, 'revision') ?: null;
 
+        // Missing titles or revisions return null only after the read check. Missing doc IDs are denied to prevent probing.
         if ($docId !== 0) {
             if ($projectId !== null) {
                 $this->requireRead($userId, $projectId);
@@ -91,6 +92,7 @@ final class PrimerApiModel extends Base
             $this->requireRead($userId, isset($metadata['project_id']) ? (int) $metadata['project_id'] : null);
         } else {
             $this->requireRead($userId, $projectId);
+            $title ??= '';
             if (!is_string($title) || trim($title) === '') {
                 throw new InvalidArgumentException('doc_id or title is required.');
             }
@@ -124,6 +126,7 @@ final class PrimerApiModel extends Base
         $userId = $this->requireUser();
         $projectId = $this->integer($projectId, 'project_id') ?: null;
         $this->requireRead($userId, $projectId);
+        $query ??= '';
         if (!is_string($query)) {
             throw new InvalidArgumentException('query must be a string.');
         }
@@ -165,7 +168,7 @@ final class PrimerApiModel extends Base
             $scopeType,
             $this->integer($scopeId, 'scope_id'),
             $body,
-            $this->integer($expectedRevision, 'expected_revision'),
+            $this->integer($expectedRevision ?? 0, 'expected_revision'),
             $userId
         );
     }
@@ -213,7 +216,7 @@ final class PrimerApiModel extends Base
 
     private function timestamp(mixed $asOf): ?int
     {
-        if ($asOf === '') {
+        if ($asOf === null || $asOf === '') {
             return null;
         }
         $unix = is_int($asOf) || is_string($asOf) ? filter_var($asOf, FILTER_VALIDATE_INT) : false;
