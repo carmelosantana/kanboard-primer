@@ -98,6 +98,72 @@ class PackerTest extends Base
         }
     }
 
+    public function testOverflowCountsOptionalOmissionMarksButListsOnlyAlwaysDocs(): void
+    {
+        $index = "# Context\n\n## Index\n".
+            "- [Required](primer:doc/1@2) — Summary · always · task\n".
+            "- [Extra](primer:doc/2@2) — Summary · optional · task\n".
+            "- [More](primer:doc/3@2) — Summary · optional · task";
+        $section = "\n\n## Required (doc 1 r2 · task)\n\n";
+        $body = str_repeat('r', 240 - strlen($index.$section));
+        $resolved = ['docs' => [
+            $this->entry(1, 'Required', 'always', 'task', $body),
+            $this->entry(2, 'Extra', 'optional', 'task', 'Extra body'),
+            $this->entry(3, 'More', 'optional', 'task', 'More body'),
+        ]];
+
+        try {
+            $this->pack($resolved, 100);
+            $this->fail('Expected context_overflow when the omission marks exceed the usable budget.');
+        } catch (ContextOverflow $error) {
+            $this->assertSame([
+                'budget' => 100, 'usable' => 80,
+                'needed' => (int) ceil((240 + 2 * strlen(' · not included')) / 3),
+                'docs' => [[
+                    'id' => 1, 'title' => 'Required', 'layer' => 'task',
+                    'tokens' => (int) ceil(strlen($section.$body) / 3),
+                ]],
+            ], $error->data);
+        }
+    }
+
+    public function testIndexEscapesBracketsAndFlattensMultilineMetadata(): void
+    {
+        $title = "Rules]\r\n[Ops";
+        $retired = $this->entry(1, $title, 'always', 'project', 'Retired body');
+        $retired['doc']['description'] = "Use [Ops]\nfor handoffs";
+        $result = $this->pack([
+            'replaced' => [[
+                'doc' => $retired['doc'] + ['revision' => $retired['revision'], 'layer' => 'project'],
+                'by' => ['id' => 2, 'title' => "New\r[rules]"],
+            ]],
+        ]);
+
+        $this->assertSame(
+            "# Context\n\n## Index\n".
+            '- [Rules\] \[Ops](primer:doc/1@2) — Use \[Ops\] for handoffs · always · project · replaced by New \[rules\]',
+            $result['markdown']
+        );
+        $this->assertSame($title, $result['docs'][0]['title']);
+    }
+
+    public function testGlobalOptionalCannotSpendTheProjectShare(): void
+    {
+        // Either section fits the total remainder alone, but the global section exceeds its 15% share.
+        $project = str_repeat('p', 150);
+        $result = $this->pack(['docs' => [
+            $this->entry(1, 'Global', 'optional', 'global', str_repeat('g', 350)),
+            $this->entry(2, 'Project', 'optional', 'project', $project),
+        ]], 250);
+
+        $this->assertSame([false, true], array_column($result['docs'], 'included'));
+        $this->assertStringContainsString(
+            '- [Global](primer:doc/1@2) — Summary · optional · global · not included', $result['markdown']
+        );
+        $this->assertStringNotContainsString(str_repeat('g', 10), $result['markdown']);
+        $this->assertStringEndsWith("## Project (doc 2 r2 · project)\n\n".$project, $result['markdown']);
+    }
+
     public function testOptionalSharesCarryForwardAndSkipWholeBodies(): void
     {
         $global = str_repeat('g', 900).'END-GLOBAL';

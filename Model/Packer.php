@@ -35,7 +35,7 @@ final class Packer
                 $rows[$key]['doc']['included'] = true;
             } else {
                 $optional[$doc['layer']][] = $key;
-                // Reserve room for omission marks before spending any of the layer shares.
+                // Count omission marks up front so even the all-omitted bundle stays within the usable budget.
                 $requiredBytes += strlen(self::OMITTED);
             }
         }
@@ -101,7 +101,7 @@ final class Packer
         foreach ($resolved['replaced'] ?? [] as $entry) {
             $doc = $entry['doc'];
             $row = $this->docRow($doc, $doc['revision'], $doc['layer']);
-            $row['line'] .= ' · replaced by '.$entry['by']['title'];
+            $row['line'] .= ' · replaced by '.$this->indexText($entry['by']['title']);
             $rows[] = $row;
         }
         foreach ($resolved['providers'] ?? [] as $provider) {
@@ -125,8 +125,13 @@ final class Packer
         $included = false;
 
         return [
-            'line' => "- [$title]($link) — $description · $tier · $layer",
+            'line' => '- ['.$this->indexText($title)."]($link) — ".$this->indexText($description)." · $tier · $layer",
             'doc' => compact('id', 'revision', 'title', 'tier', 'layer', 'included'),
         ];
+    }
+
+    private function indexText(string $text): string
+    {
+        return strtr(preg_replace('/[\r\n]+/', ' ', $text), ['\\' => '\\\\', '[' => '\[', ']' => '\]']);
     }
 }
