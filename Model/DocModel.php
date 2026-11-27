@@ -28,6 +28,7 @@ class DocModel extends Base
                 [...$metadata, $projectId, $now, $userId, $now, $now]);
             $docId = (int) $this->db->getLastId();
             $this->insertRevision($docId, 1, $fields['body'] ?? '', $userId, $now);
+            (new AttachmentModel($this->container))->attachDefault($docId, $projectId, $userId, $now);
 
             return $docId;
         });
