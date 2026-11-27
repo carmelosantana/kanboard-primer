@@ -74,6 +74,36 @@ class NoteModelTest extends Base
         (new NoteModel($this->container))->append('swimlane', $this->swimlanes['Design'], 'Denied', 0, $this->users['outsider']);
     }
 
+    public function testCumulativeLimitCountsHeadersAndSeparatorsAndLeavesRevisionUnchanged(): void
+    {
+        $notes = new NoteModel($this->container);
+        $docs = $this->container['primerDocModel'];
+        $body = str_repeat('a', 65536);
+        for ($revision = 0; $revision < 15; $revision++) {
+            $result = $notes->append('project', $this->project, $body, $revision, $this->users['bot']);
+        }
+        $id = $result['doc_id'];
+        $current = $docs->get($id);
+        $overhead = strlen("\n\n### ".gmdate('c', self::NOW)." — bot\n\n");
+        $room = 1048576 - strlen($current['revision']['body']) - $overhead;
+        $result = $notes->append('project', $this->project, substr($body, 0, $room), 15, $this->users['bot']);
+        $this->assertSame(16, $result['revision']);
+        $full = $docs->get($id);
+        $this->assertSame(1048576, strlen($full['revision']['body']));
+        $this->now++;
+
+        try {
+            $notes->append('project', $this->project, 'One more entry', 16, $this->users['bot']);
+            $this->fail('An append exceeded the notes size limit.');
+        } catch (InvalidArgumentException $error) {
+            $this->assertSame('notes are full; ask a member to promote or remove them', $error->getMessage());
+        }
+
+        $this->assertSame($full, $docs->get($id));
+        $this->assertCount(16, $docs->history($id));
+        $this->assertSame(1, $this->container['db']->table('primer_attachments')->count());
+    }
+
     public function testNoteAppendAndCuratedSaveUseTheSameDocTransaction(): void
     {
         $docs = new class ($this->container) extends DocModel {

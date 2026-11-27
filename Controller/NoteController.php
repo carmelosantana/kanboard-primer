@@ -166,7 +166,9 @@ final class NoteController extends BaseController
                 ];
             }
         }
-        usort($entries, static fn (array $a, array $b): int => [$b['created_at'], $b['id']] <=> [$a['created_at'], $a['id']]);
+        usort($entries, static fn (array $a, array $b): int =>
+            [$b['created_at'], (int) $b['note']['id'], $b['number']]
+            <=> [$a['created_at'], (int) $a['note']['id'], $a['number']]);
 
         $targets = [];
         if ($this->can($projectId, 'promote')) {

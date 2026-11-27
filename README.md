@@ -37,6 +37,7 @@ JSON-RPC (personal API token, Basic `username:token`; all calls are limited by t
 
 - Optional parameters may be omitted or sent as `null`. `as_of` is a past time (ISO 8601 or Unix seconds); omitted, `null`, `0` or empty means now.
 - Errors carry `data`: `-32001 context_overflow` (`{budget, usable, needed, docs}`), `-32002 revision_conflict` (`{doc_id, current_revision}`), `-32003 secret_detected` (the matched pattern names).
+- Note appends allow up to 64 KiB (65,536 bytes) per entry body and 1 MiB (1,048,576 bytes) per notes document, including Primer's formatting. If your notes are full, a project member can promote entries to a curated doc before the notes are removed.
 - With the suite's McpServer plugin, the same calls are the tools `context_read` (`get`, `doc`, `list`, `export`) and `context_write` (`note_append`). [`docs/mcp-tools.json`](docs/mcp-tools.json) is the contract McpServer reads.
 - **Local models:** call `contextGet` with `budget` below the model's context window. Starting points: 2–3k for an 8k model, 8k for a 32k model. These are not yet measured.
 

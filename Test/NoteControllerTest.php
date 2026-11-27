@@ -26,16 +26,18 @@ final class NoteControllerTest extends Base
     public function testPanelShowsEveryOwnersEntriesNewestFirstAndOnlyInTheSelectedScope(): void
     {
         $lane = $this->swimlanes['Design'];
-        $this->append('bot', 'Earliest note', 0, $lane);
+        $bot = $this->append('bot', 'Earliest note', 0, $lane);
         $this->now++;
         $this->append('viewer', 'Middle note', 0, $lane);
         $this->now++;
         $this->append('bot', '<b>Newest note</b>', 1, $lane);
         $this->append('bot', 'Project scope entry');
+        $this->container['db']->table('primer_revisions')->eq('doc_id', $bot)->eq('number', 1)->remove();
         [$status, $html] = $this->visit('viewer', $this->path('swimlane', $lane));
 
         $this->assertSame(200, $status);
         $this->assertMatchesRegularExpression('~&lt;b&gt;Newest note&lt;/b&gt;.*Middle note.*Earliest note~s', $html);
+        $this->assertStringContainsString('datetime="'.gmdate('c', self::NOW).'"', $html);
         $this->assertStringNotContainsString('<b>Newest note</b>', $html);
         $this->assertStringContainsString('Notes — bot', $html);
         $this->assertStringContainsString('Notes — viewer', $html);
@@ -56,7 +58,7 @@ final class NoteControllerTest extends Base
     public function testPromoteRequiresPermissionCsrfAndCreatesBothImmutableRevisions(): void
     {
         $heading = '### '.gmdate('c', self::NOW).' — bot';
-        $entry = "First line\n\n$heading\n\nA heading inside the note";
+        $entry = "First line\n\n$heading\n\nA heading inside the note\n\n_promoted to [[Literal text]] r1_";
         $note = $this->append('bot', $entry);
         $this->append('bot', 'Second entry', 1);
         $docs = $this->container['primerDocModel'];
@@ -86,14 +88,19 @@ final class NoteControllerTest extends Base
         $this->assertSame(2, (int) $docs->get($target)['current_revision']);
         $this->assertSame($original, $docs->get($note, 2)['revision']['body']);
         $this->assertSame("$heading\n\n$entry\n\n_promoted to [[Handbook]] r2_\n\n$heading\n\nSecond entry",
-            $docs->get($note, 3)['revision']['body']);
+            NoteModel::restoreLiteralLines($docs->get($note, 3)['revision']['body']));
         $this->assertSame(3, (int) $docs->get($note)['current_revision']);
 
         $this->append('bot', 'Third entry', 3);
+        $this->container['db']->table('primer_revisions')->eq('doc_id', $note)->neq('number', 4)->remove();
         [$status, $html] = $this->visit('member', $this->path());
         $this->assertSame(200, $status);
         $this->assertMatchesRegularExpression('~Third entry.*Second entry.*First line.*<em>promoted to \[\[Handbook\]\] r2</em>~s', $html);
         $this->assertStringNotContainsString('_promoted to', $html);
+        $third = ['entry' => 3, 'note_revision' => 4] + $selected;
+        [$status, $html] = $this->visit('member', $path, $third + $this->csrf());
+        $this->assertSame(200, $status);
+        $this->assertStringContainsString("Third entry</textarea>", $html);
 
         [$status] = $this->visit('member', $path, $save + $this->csrf());
         $this->assertSame(409, $status);
