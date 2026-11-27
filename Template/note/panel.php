@@ -1,7 +1,9 @@
 <?php if (isset($menuScope)): ?>
     <?php if ($menuScope !== []): ?>
         <li <?= $this->app->checkMenuSelection('NoteController', '', 'Primer') ?>>
-            <?= $this->url->link(t('Notes'), 'NoteController', 'panel', $menuScope + ['plugin' => 'Primer']) ?>
+            <?= $menuScope['scope_type'] === 'task'
+                ? $this->url->icon('sticky-note-o', t('Notes'), 'NoteController', 'panel', $menuScope + ['plugin' => 'Primer'])
+                : $this->url->link(t('Notes'), 'NoteController', 'panel', $menuScope + ['plugin' => 'Primer']) ?>
         </li>
     <?php endif ?>
     <?php return ?>

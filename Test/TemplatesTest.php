@@ -4,6 +4,15 @@ use KanboardTests\units\Base;
 
 final class TemplatesTest extends Base
 {
+    public function testPreviewStylesWrapRawMarkdownAndIndentLists(): void
+    {
+        $css = file_get_contents(__DIR__.'/../Assets/css/primer.css');
+        $this->assertSame(1, preg_match('/\[data-primer-markdown\]\s*\{([^}]+)\}/', $css, $rule));
+        $this->assertMatchesRegularExpression('/white-space:\s*pre-wrap\s*;/', $rule[1]);
+        $this->assertMatchesRegularExpression('/overflow-wrap:\s*anywhere\s*;/', $rule[1]);
+        $this->assertMatchesRegularExpression('/\.primer-preview-list\s*\{[^}]*padding-inline-start:\s*[1-9]/', $css);
+    }
+
     public function testPrimerTemplatesUseExternalScriptsAndEventListeners(): void
     {
         $root = __DIR__.'/../Template';

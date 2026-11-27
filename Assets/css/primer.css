@@ -41,6 +41,15 @@
     border: 1px solid var(--border, var(--input-border-color, silver));
 }
 
+[data-primer-markdown] {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.primer-preview-list {
+    padding-inline-start: 1.5rem;
+}
+
 [data-primer-suggestions]:not([hidden]) {
     display: flex;
     flex-wrap: wrap;

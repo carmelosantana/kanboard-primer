@@ -25,9 +25,6 @@ final class PreviewController extends BaseController
 
         try {
             $bundle = (new PrimerApiModel($this->container))->bundle($task['project_id'], 0, $task['id'], $budget, $asOf);
-            $markdown = new Markdown($this->container, false);
-            $markdown->setSafeMode(true)->setBreaksEnabled(true);
-            $rendered = $markdown->text($bundle['markdown']);
         } catch (AccessDeniedException) {
             throw new AccessForbiddenException();
         } catch (ContextOverflow $exception) {
@@ -37,6 +34,11 @@ final class PreviewController extends BaseController
             $status = 400;
         }
 
+        if ($bundle !== null) {
+            $rendered = $this->renderMarkdown($bundle['markdown']);
+        }
+
+        $this->hook->on('template:layout:css', ['template' => 'plugins/Primer/Assets/css/primer.css']);
         $this->response->withHeader('Cache-Control', 'no-store')->html($this->helper->layout->task('Primer:preview/show', [
             'task' => $task,
             'project' => $this->projectModel->getById($task['project_id']),
@@ -50,5 +52,43 @@ final class PreviewController extends BaseController
             'defaultBudget' => (int) $this->configModel->get('primer_default_budget', 8000),
             'budgetOptions' => self::BUDGET_OPTIONS,
         ]), $status);
+    }
+
+    private function renderMarkdown(string $body): string
+    {
+        $theme = $this->userSession->getTheme();
+        $head = <<<'HTML'
+            <meta charset="utf-8">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+            HTML;
+
+        if (isset($this->container['broadsideRenderer'])) {
+            $rendered = $this->container['broadsideRenderer']->render($body, 'markdown', $theme, 'newburgh', true);
+            $document = str_replace('<head>', '<head>'.$head, $rendered, $heads);
+            if ($heads > 0) {
+                return $document;
+            }
+        } else {
+            $parser = (new Markdown($this->container, false))->setSafeMode(true)->setBreaksEnabled(true);
+            $rendered = $parser->text($body);
+        }
+
+        $theme = in_array($theme, ['light', 'dark'], true) ? $theme : 'auto';
+        $scheme = $theme === 'auto' ? 'light dark' : $theme;
+        $styles = <<<'HTML'
+            <style>
+                html {
+                    background-color: var(--background, Canvas);
+                    color: var(--foreground, CanvasText);
+                    font-family: system-ui, sans-serif;
+                    overflow-wrap: anywhere;
+                }
+                a { color: var(--primary, currentColor); }
+                pre { white-space: pre-wrap; }
+            </style>
+            HTML;
+
+        return '<!doctype html><html class="theme-'.$theme.'"><head>'.$head
+            .'<meta name="color-scheme" content="'.$scheme.'">'.$styles.'</head><body>'.$rendered.'</body></html>';
     }
 }

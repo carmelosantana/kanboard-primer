@@ -35,6 +35,7 @@ final class PreviewControllerTest extends Base
             $html = $this->container['helper']->hook->render('template:task:sidebar:information', ['task' => $task]);
             $this->assertSame($canRead, str_contains($html, 'Agent context'));
             $this->assertSame($canRead, str_contains($html, '/primer/task/'.$this->task.'/preview'));
+            $this->assertSame($canRead, preg_match('~<i class="fa fa-fw fa-[^"]+" aria-hidden="true"></i>Notes</a>~', $html) === 1);
         }
     }
 
@@ -63,6 +64,8 @@ final class PreviewControllerTest extends Base
             $this->assertStringNotContainsString('<b>literal</b>', $source[1]);
             $this->assertStringContainsString('&lt;strong&gt;'.$body.'&lt;/strong&gt;', $html);
             $this->assertStringContainsString('Estimated tokens: '.$result['tokens_estimate'], $html);
+            $this->assertStringContainsString('plugins/Primer/Assets/css/primer.css', $html);
+            $this->assertStringContainsString('<ul class="primer-preview-list">', $html);
             $this->assertStringContainsString('Included', $html);
             $this->assertStringContainsString('Not included', $html);
             $this->assertMatchesRegularExpression('~name="as_of"[^>]*value="'.preg_quote($asOf, '~').'"~', $html);
@@ -81,7 +84,46 @@ final class PreviewControllerTest extends Base
         $this->assertStringContainsString('Required &lt;guide&gt;', $html);
         $this->assertStringContainsString('3200', $html);
         $this->assertStringContainsString('project', $html);
+        $this->assertStringContainsString('<ul class="primer-preview-list">', $html);
         $this->assertStringNotContainsString('data-primer-markdown', $html);
+    }
+
+    public function testFallbackRenderedViewUsesTheViewerTheme(): void
+    {
+        foreach (['dark' => 'dark', 'light' => 'light', 'auto' => 'light dark'] as $theme => $scheme) {
+            [, $html] = $this->visit('viewer', [], $theme);
+            $document = $this->srcdoc($html);
+            $this->assertStringContainsString('<html class="theme-'.$theme.'">', $document);
+            $this->assertStringContainsString('name="color-scheme" content="'.$scheme.'"', $document);
+            $this->assertStringContainsString("default-src 'none'; style-src 'unsafe-inline'; img-src data:", $document);
+            $this->assertStringContainsString('font-family: system-ui', $document);
+            $this->assertStringContainsString('var(--background, Canvas)', $document);
+            $this->assertStringContainsString('var(--foreground, CanvasText)', $document);
+        }
+    }
+
+    public function testRenderedViewUsesBroadsideForTheExactBundleInReadOnlyMode(): void
+    {
+        $renderer = new class {
+            public array $calls = [];
+
+            public function render(string $body, string $type, string $theme, string $preset, bool $readOnly): string
+            {
+                $this->calls[] = [$body, $type, $theme, $preset, $readOnly];
+
+                return '<!doctype html><html class="theme-dark"><head><style>body { font-family: system-ui }</style></head>'
+                    .'<body><main>Rendered by Broadside</main></body></html>';
+            }
+        };
+        $this->container['broadsideRenderer'] = $renderer;
+        [, $html] = $this->visit('viewer', [], 'dark');
+        $bundle = (new PrimerProcedure(new PrimerApiModel($this->container)))->contextGet(task_id: $this->task);
+        $this->assertSame([[$bundle['markdown'], 'markdown', 'dark', 'newburgh', true]], $renderer->calls);
+        $document = $this->srcdoc($html);
+        $this->assertStringStartsWith('<!doctype html><html class="theme-dark"><head>', $document);
+        $this->assertStringContainsString('<main>Rendered by Broadside</main>', $document);
+        $this->assertStringContainsString("default-src 'none'; style-src 'unsafe-inline'; img-src data:", $document);
+        $this->assertLessThan(strpos($document, '<style>'), strpos($document, 'Content-Security-Policy'));
     }
 
     public function testMalformedReplayIsReportedAndOutsidersCannotRequestBundles(): void
@@ -94,14 +136,22 @@ final class PreviewControllerTest extends Base
         $this->visit('outsider', ['project_id' => $this->otherProject, 'as_of' => 'invalid']);
     }
 
-    private function signIn(string $user): void
+    private function srcdoc(string $html): string
     {
-        $_SESSION['user'] = $this->container['userModel']->getById($this->users[$user]) + ['theme' => 'auto'];
+        $this->assertSame(1, preg_match('~<iframe sandbox[^>]* srcdoc="([^"]*)"~', $html, $matches));
+
+        return html_entity_decode($matches[1], ENT_QUOTES, 'UTF-8');
     }
 
-    private function visit(string $user, array $query): array
+    private function signIn(string $user, string $theme = 'auto'): void
     {
-        $this->signIn($user);
+        $_SESSION['user'] = $this->container['userModel']->getById($this->users[$user]);
+        $_SESSION['user']['theme'] = $theme;
+    }
+
+    private function visit(string $user, array $query, string $theme = 'auto'): array
+    {
+        $this->signIn($user, $theme);
         $this->container['request'] = new Request($this->container, [
             'REQUEST_METHOD' => 'GET',
             'PHP_SELF' => '/index.php',
