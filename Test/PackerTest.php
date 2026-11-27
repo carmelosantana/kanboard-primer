@@ -56,7 +56,7 @@ class PackerTest extends Base
             "- [Notes — bot](primer:doc/3@3) — 2 entries · optional · task\n".
             "- [Retired](primer:doc/4@2) — Summary · always · project · replaced by Alpha\n".
             "- [Live](primer:provider/suite:live) — Status · optional · project\n\n".
-            "## Zulu (doc 1 r2 · project)\n\n".$firstBody.
+            "## Zulu (doc 1 r2 · project)\n\n  Suite rules\r\n\r\n[artifact 12 v3](primer:embed/artifact/12@3)\n ".
             "\n\n## Alpha (doc 2 r2 · project)\n\n".$secondBody;
         $this->assertSame([
             'markdown' => $expected,

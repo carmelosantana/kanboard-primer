@@ -68,6 +68,62 @@ class ProcedureTest extends Base
         $this->assertSame([], $this->call('contextGet', ['project_id' => $this->project])['docs']);
     }
 
+    public static function providerRequests(): array
+    {
+        return [
+            'live' => [[], false],
+            'replay' => [['as_of' => self::NOW], true],
+        ];
+    }
+
+    /** @dataProvider providerRequests */
+    public function testContextGetPacksTaskProvidersUnlessReplaying(array $params, bool $replay): void
+    {
+        $task = $this->task($this->project);
+        $scope = ['project_id' => $this->project, 'swimlane_id' => $this->swimlanes['Default'], 'task_id' => $task];
+        $renders = 0;
+        $this->container['hook']->on('primer:providers', static function () use ($scope, &$renders): array {
+            return [[
+                'id' => 'test:status',
+                'title' => 'Task status',
+                'description' => 'Current status',
+                'tier' => 'always',
+                'layer' => 'task',
+                'applies' => static fn (array $candidate): bool => array_intersect_key($candidate, $scope) == $scope,
+                'render' => static function () use (&$renders): string {
+                    $renders++;
+                    return 'The worker is ready.';
+                },
+            ]];
+        });
+
+        $bundle = $this->call('contextGet', ['task_id' => $task] + $params);
+
+        $this->assertSame(self::NOW, $bundle['as_of']);
+        $this->assertSame($replay ? 0 : 1, $renders);
+        $index = '- [Task status](primer:provider/test:status) — Current status · always · task';
+        if ($replay) {
+            $this->assertStringContainsString($index.' · live, not replayable', $bundle['markdown']);
+            $this->assertStringNotContainsString('The worker is ready.', $bundle['markdown']);
+        } else {
+            $this->assertStringContainsString($index, $bundle['markdown']);
+            $this->assertStringContainsString("## Task status (provider test:status · task)\n\nThe worker is ready.", $bundle['markdown']);
+        }
+    }
+
+    public function testContextGetExpandsEmbedsThroughRegisteredListeners(): void
+    {
+        $this->doc('Runbook', body: 'See ![[artifact:12@3]].', tier: 'always');
+        $this->container['hook']->on('primer:embed', static fn (string $type, int $id, int $version): string =>
+            "$type $id revision $version"
+        );
+
+        $bundle = $this->call('contextGet', ['project_id' => $this->project]);
+
+        $this->assertStringContainsString('See artifact 12 revision 3.', $bundle['markdown']);
+        $this->assertStringNotContainsString('![[artifact:12@3]]', $bundle['markdown']);
+    }
+
     public static function invalidDates(): array
     {
         return [['garbage'], ['tomorrow'], ['2025-02-30T12:00:00Z'], ['2025-99-99T12:00:00Z'], [[]], [1.25]];

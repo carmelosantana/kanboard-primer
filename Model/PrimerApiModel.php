@@ -33,6 +33,7 @@ final class PrimerApiModel extends Base
 
         $scope = ['project_id' => $projectId];
         if ($taskId !== 0) {
+            $scope['swimlane_id'] = (int) $task['swimlane_id'];
             $scope['task_id'] = $taskId;
         } elseif ($swimlaneId !== 0) {
             $swimlane = $this->swimlaneModel->getById($swimlaneId);
@@ -43,6 +44,7 @@ final class PrimerApiModel extends Base
         }
 
         $budget = $this->integer($budget, 'budget') ?: (int) $this->configModel->get('primer_default_budget', 8000);
+        $replay = $asOf !== '';
         $asOf = $this->timestamp($asOf);
         $resolved = (new ScopeResolver($this->container))->resolve($scope, $asOf);
 
@@ -57,7 +59,7 @@ final class PrimerApiModel extends Base
             }
         }
 
-        return $this->primerPacker->pack($resolved, $budget) + ['as_of' => $asOf];
+        return $this->primerPacker->pack($resolved, $budget, $scope, $replay) + ['as_of' => $asOf];
     }
 
     public function doc(mixed $docId, mixed $projectId, mixed $title, mixed $revision): ?array

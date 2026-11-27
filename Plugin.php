@@ -8,6 +8,7 @@ use Kanboard\Plugin\Primer\Model\Clock;
 use Kanboard\Plugin\Primer\Model\DocModel;
 use Kanboard\Plugin\Primer\Model\Packer;
 use Kanboard\Plugin\Primer\Model\PrimerApiModel;
+use Kanboard\Plugin\Primer\Model\Providers;
 
 class Plugin extends Base
 {
@@ -17,7 +18,7 @@ class Plugin extends Base
             $this->container['primerClock'] = $this->container->protect(new Clock(static fn (): int => time()));
         }
         $this->container['primerDocModel'] = static fn ($container): DocModel => new DocModel($container);
-        $this->container['primerPacker'] = static fn (): Packer => new Packer();
+        $this->container['primerPacker'] = static fn ($container): Packer => new Packer(new Providers($container));
 
         if (isset($this->container['api'])) {
             $procedure = new PrimerProcedure(new PrimerApiModel($this->container));
