@@ -344,18 +344,54 @@ final class ContextControllerTest extends Base
         $draft = ['body' => '**Preview**', 'project_id' => (string) $this->project];
         $this->assertForbidden('member', $path, $draft);
         $post = $draft + ['csrf_token' => $this->container['token']->getReusableCSRFToken()];
-        [$status, $html] = $this->visit('member', $path, $post);
+        [$status, $html] = $this->visit('member', $path, $post, 'dark');
         $this->assertSame(200, $status);
         $this->assertStringContainsString('<strong>Preview</strong>', $html);
+        $this->assertStringContainsString('<html class="theme-dark">', $html);
+        $this->assertStringContainsString('<meta name="color-scheme" content="dark">', $html);
+        $this->assertStringContainsString('font-family: system-ui', $html);
+    }
 
+    public function testBroadsidePreviewPreservesTheStyledDocumentAndUsesTheViewerTheme(): void
+    {
         $this->container['broadsideRenderer'] = new class {
-            public function render(string $body, string $type): string
+            public function render(string $body, string $type, string $theme, string $preset, bool $readOnly): string
             {
-                return '<p>'.htmlspecialchars($type.' via Broadside '.$body).'</p>';
+                return '<!doctype html><html class="theme-'.$theme.'"><head data-theme="'.$preset.'">'
+                    .'<style id="broadside-base">body { font-family: system-ui }</style></head>'
+                    .'<body><p>'.htmlspecialchars($type.' via Broadside '.$body).'</p></body></html>';
             }
         };
-        [, $html] = $this->visit('member', $path, $post);
-        $this->assertSame('<p>markdown via Broadside **Preview**</p>', $html);
+        [, $html] = $this->visit('member', 'primer/preview', [
+            'body' => '**Preview**',
+            'project_id' => (string) $this->project,
+            'csrf_token' => $this->container['token']->getReusableCSRFToken(),
+        ], 'light');
+        $this->assertMatchesRegularExpression('~^<!doctype html><html class="theme-light"><head data-theme="newburgh">~i', $html);
+        $this->assertStringContainsString('<style id="broadside-base">body { font-family: system-ui }</style></head>', $html);
+        $this->assertStringContainsString('<p>markdown via Broadside **Preview**</p>', $html);
+        $this->assertStringContainsString('Content-Security-Policy', $html);
+        $this->assertLessThan(strpos($html, '<style'), strpos($html, 'Content-Security-Policy'));
+    }
+
+    public function testPreviewResolvesWikilinksWithinTheProjectAndGlobalLayers(): void
+    {
+        $projectDoc = $this->doc('Ops Guide', $this->project);
+        $this->doc('Ops Guide', null);
+        $globalDoc = $this->doc('Suite & Guide', null);
+        $this->doc('Other Guide', $this->otherProject);
+        $body = 'See [[Ops Guide]], [[Suite & Guide]], [[Other Guide]] and [[Missing]]. Code: `[[Ops Guide]]`.';
+        [, $html] = $this->visit('member', 'primer/preview', [
+            'body' => $body,
+            'project_id' => (string) $this->project,
+            'csrf_token' => $this->container['token']->getReusableCSRFToken(),
+        ]);
+
+        $this->assertMatchesRegularExpression('~<a [^>]*href="/primer/doc/'.$projectDoc.'/edit"[^>]*>Ops Guide</a>~', $html);
+        $this->assertMatchesRegularExpression('~<a [^>]*href="/primer/admin/doc/'.$globalDoc.'/edit"[^>]*>Suite &amp; Guide</a>~', $html);
+        $this->assertStringContainsString('<span class="primer-wikilink--missing">[[Other Guide]]</span>', $html);
+        $this->assertStringContainsString('<span class="primer-wikilink--missing">[[Missing]]</span>', $html);
+        $this->assertStringContainsString('<code>[[Ops Guide]]</code>', $html);
     }
 
     public function testTitlesUseReadableProjectAndGlobalDocuments(): void
@@ -420,9 +456,10 @@ final class ContextControllerTest extends Base
         }
     }
 
-    private function visit(string $user, string $path, ?array $post = null): array
+    private function visit(string $user, string $path, ?array $post = null, string $theme = 'auto'): array
     {
-        $_SESSION['user'] = $this->container['userModel']->getById($this->users[$user]) + ['theme' => 'auto'];
+        $_SESSION['user'] = $this->container['userModel']->getById($this->users[$user]);
+        $_SESSION['user']['theme'] = $theme;
         parse_str(parse_url($path, PHP_URL_QUERY) ?? '', $query);
         $this->container['request'] = new Request($this->container, [
             'REQUEST_METHOD' => $post === null ? 'GET' : 'POST',

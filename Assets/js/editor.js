@@ -3,7 +3,6 @@ function startEditor(form) {
     const preview = form.querySelector('[data-primer-preview]');
     const previewStatus = form.querySelector('[data-primer-preview-status]');
     const suggestions = form.querySelector('[data-primer-suggestions]');
-    const previewPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:";
     let pending;
     let timer;
     let titles;
@@ -22,6 +21,7 @@ function startEditor(form) {
                         body: body.value,
                         project_id: form.dataset.projectId,
                         csrf_token: form.dataset.previewToken,
+                        system_theme: window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
                     }),
                     signal: request.signal,
                 });
@@ -30,8 +30,7 @@ function startEditor(form) {
                 }
                 const html = await response.text();
                 if (!request.signal.aborted) {
-                    preview.srcdoc = '<!doctype html><meta charset="utf-8">'
-                        + '<meta http-equiv="Content-Security-Policy" content="' + previewPolicy + '">' + html;
+                    preview.srcdoc = html;
                     previewStatus.textContent = '';
                 }
             } catch {

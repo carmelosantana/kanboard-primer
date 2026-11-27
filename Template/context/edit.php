@@ -97,7 +97,8 @@ $attachmentRow = function (array $attachment, int|string $index) use ($scopeType
         </div>
         <div>
             <h3><?= t('Preview') ?></h3>
-            <iframe data-primer-preview sandbox title="<?= $this->text->e(t('Markdown preview')) ?>"></iframe>
+            <iframe data-primer-preview sandbox="allow-popups allow-popups-to-escape-sandbox"
+                    title="<?= $this->text->e(t('Markdown preview')) ?>"></iframe>
             <p data-primer-preview-status role="status"></p>
         </div>
     </div>

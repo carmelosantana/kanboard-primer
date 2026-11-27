@@ -84,6 +84,20 @@ final class AdminControllerTest extends Base
         $this->assertSame('global', $attachment['scope_type']);
     }
 
+    public function testGlobalPreviewUsesTheAdminThemeAndLinksOnlyGlobalDocs(): void
+    {
+        $globalDoc = $this->doc('Suite Guide', null);
+        $this->doc('Project Guide', $this->project);
+        $post = [
+            'body' => '[[Suite Guide]] and [[Project Guide]]',
+            'csrf_token' => $this->container['token']->getReusableCSRFToken(),
+        ];
+        [, $html] = $this->visit('admin', 'primer/admin/preview', $post, 'dark');
+        $this->assertStringContainsString('<meta name="color-scheme" content="dark">', $html);
+        $this->assertMatchesRegularExpression('~<a [^>]*href="/primer/admin/doc/'.$globalDoc.'/edit"[^>]*>Suite Guide</a>~', $html);
+        $this->assertStringContainsString('<span class="primer-wikilink--missing">[[Project Guide]]</span>', $html);
+    }
+
     public function testManagerCannotUseSettingsOrEditGlobalDocs(): void
     {
         $id = $this->doc('Global handbook', null);
@@ -138,10 +152,11 @@ final class AdminControllerTest extends Base
         }
     }
 
-    private function visit(string $user, string $path, ?array $post = null): array
+    private function visit(string $user, string $path, ?array $post = null, string $theme = 'auto'): array
     {
         $this->container['memoryCache']->flush();
-        $_SESSION['user'] = $this->container['userModel']->getById($this->users[$user]) + ['theme' => 'auto'];
+        $_SESSION['user'] = $this->container['userModel']->getById($this->users[$user]);
+        $_SESSION['user']['theme'] = $theme;
         $this->container['request'] = new Request($this->container, [
             'REQUEST_METHOD' => $post === null ? 'GET' : 'POST',
             'PHP_SELF' => '/index.php',

@@ -7,6 +7,7 @@ use DateTimeZone;
 use InvalidArgumentException;
 use Kanboard\Controller\BaseController;
 use Kanboard\Core\Controller\AccessForbiddenException;
+use Kanboard\Plugin\Primer\Helper\EditorPreview;
 use Kanboard\Plugin\Primer\Model\Access;
 use Kanboard\Plugin\Primer\Model\AttachmentModel;
 use Kanboard\Plugin\Primer\Model\PrimerApiModel;
@@ -85,12 +86,7 @@ final class AdminController extends BaseController
             return;
         }
 
-        $html = isset($this->container['broadsideRenderer'])
-            ? $this->container['broadsideRenderer']->render($body, 'markdown', $this->userSession->getTheme(), 'newburgh', true)
-            : $this->helper->text->markdown($body);
-        $this->response->withHeader('Cache-Control', 'no-store')
-            ->withHeader('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:")
-            ->html($html);
+        (new EditorPreview($this->container))->show($body);
     }
 
     private function editor(?array $doc): void
