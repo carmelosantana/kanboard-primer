@@ -1,0 +1,54 @@
+.primer-doc-group {
+    margin-block: 1rem;
+    overflow-x: auto;
+}
+
+.primer-doc--expired td,
+.primer-doc--expired a {
+    color: var(--muted-foreground, var(--color-medium, dimgray));
+}
+
+.primer-field-row,
+.primer-attachment-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .5rem;
+}
+
+.primer-editor-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+    margin-block: 1rem;
+}
+
+.primer-editor-columns h3,
+.primer-editor-columns label {
+    font: inherit;
+    font-weight: 600;
+    margin-block: 0 .4rem;
+}
+
+.primer-editor-columns textarea,
+.primer-editor-columns iframe {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 20rem;
+}
+
+.primer-editor-columns iframe {
+    border: 1px solid var(--border, var(--input-border-color, silver));
+}
+
+[data-primer-suggestions]:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem;
+}
+
+@media (max-width: 740px) {
+    .primer-editor-columns {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

@@ -1,0 +1,254 @@
+<?php
+
+use Kanboard\Core\Controller\AccessForbiddenException;
+use Kanboard\Core\Http\Request;
+use Kanboard\Core\Http\Response;
+use Kanboard\Plugin\Primer\Controller\ContextController;
+use Kanboard\Plugin\Primer\Model\AttachmentModel;
+use KanboardTests\units\Base;
+
+require_once __DIR__.'/PrimerHarness.php';
+
+final class ContextControllerTest extends Base
+{
+    use PrimerHarness;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->container['route']->enable();
+        $this->setUpPrimer();
+    }
+
+    public function testIndexGroupsCuratedDocsAndMarksExpiredRows(): void
+    {
+        $this->doc('Suite Guide', null);
+        $id = $this->doc('Design Guide', $this->project);
+        $this->attachments()->attach($id, 'swimlane', $this->swimlanes['Design'], $this->users['manager']);
+        $this->container['primerDocModel']->invalidate($id, $this->users['member'], 'Superseded');
+        $expired = $this->doc('Expired Guide', $this->project);
+        $this->container['db']->table('primer_docs')->eq('id', $expired)->update(['valid_until' => self::NOW - 1]);
+        $this->doc('Other Guide', $this->otherProject);
+
+        [$status, $html] = $this->visit('viewer', 'primer/project/'.$this->project);
+        $this->assertSame(200, $status);
+        $this->assertMatchesRegularExpression('~<h2>Global</h2>.*Suite Guide~s', $html);
+        $this->assertMatchesRegularExpression('~<h2>Swimlane</h2>.*primer-doc--expired.*Design Guide~s', $html);
+        $this->assertMatchesRegularExpression('~primer-doc--expired[^>]*>\s*<td>\s*Expired Guide~', $html);
+        $this->assertStringContainsString('always', $html);
+        $this->assertStringContainsString('swimlane:'.$this->swimlanes['Design'], $html);
+        $this->assertStringContainsString(gmdate('Y-m-d', self::NOW), $html);
+        $this->assertStringNotContainsString('Other Guide', $html);
+        $this->assertStringNotContainsString('New doc', $html);
+        $this->assertStringContainsString('Assets/css/primer.css', $html);
+    }
+
+    public function testFormsExposeFrontmatterAndEditorAssets(): void
+    {
+        $id = $this->doc('Edit me', $this->project);
+        foreach (['primer/project/'.$this->project.'/new', "primer/doc/$id/edit"] as $path) {
+            [$status, $html] = $this->visit('manager', $path);
+            $this->assertSame(200, $status);
+            foreach (['title', 'description', 'tier', 'body', 'expected_revision', 'replaces_id', 'valid_from', 'valid_until',
+                'attachments[0][scope_type]', 'attachments[0][scope_id]', 'csrf_token'] as $field) {
+                $this->assertStringContainsString('name="'.$field.'"', $html);
+            }
+            $this->assertStringContainsString('Assets/js/editor.js', $html);
+            $this->assertStringContainsString('data-preview-url="/primer/preview"', $html);
+            $this->assertStringContainsString('data-project-id="'.$this->project.'"', $html);
+        }
+    }
+
+    public function testIndexEscapesEditableTitles(): void
+    {
+        $this->doc('Guide <draft>', $this->project);
+        [, $html] = $this->visit('member', 'primer/project/'.$this->project);
+        $this->assertStringContainsString('Guide &lt;draft&gt;</a>', $html);
+        $this->assertStringNotContainsString('Guide <draft>', $html);
+    }
+
+    public function testMemberCreatesAndEditsWithoutChangingAttachments(): void
+    {
+        $global = $this->doc('Suite Guide', null);
+        [$status] = $this->visit('member', 'primer/project/'.$this->project.'/new', [
+            'expected_revision' => '0',
+            'replaces_id' => (string) $global,
+            'valid_from' => gmdate('Y-m-d\TH:i:s', self::NOW - 60),
+            'valid_until' => gmdate('Y-m-d\TH:i:s', self::NOW + 60),
+        ] + $this->form());
+        $this->assertSame(302, $status);
+        $id = (int) $this->container['db']->getLastId();
+        $doc = $this->container['primerDocModel']->get($id);
+        $this->assertSame('Updated', $doc['title']);
+        $this->assertSame($global, (int) $doc['replaces_id']);
+        $this->assertSame(self::NOW - 60, (int) $doc['valid_from']);
+        $this->assertSame(self::NOW + 60, (int) $doc['valid_until']);
+        $this->assertArrayHasKey('success', session_get('flash'));
+
+        [$status] = $this->visit('member', "primer/doc/$id/edit", ['body' => 'New body'] + $this->form());
+        $this->assertSame(302, $status);
+        $doc = $this->container['primerDocModel']->get($id);
+        $this->assertSame('New body', $doc['revision']['body']);
+        $this->assertSame(2, (int) $doc['current_revision']);
+    }
+
+    public function testMissingCsrfAndMemberAttachmentChangesAreForbidden(): void
+    {
+        $id = $this->doc('Original', $this->project);
+        $changed = ['attachments' => [['scope_type' => 'swimlane', 'scope_id' => (string) $this->swimlanes['Design']]]];
+        $this->assertForbidden('manager', "primer/doc/$id/edit", array_diff_key($this->form(), ['csrf_token' => true]));
+        $this->assertForbidden('member', "primer/doc/$id/edit", $changed + $this->form());
+        $this->assertForbidden('member', 'primer/project/'.$this->project.'/new', $changed + ['expected_revision' => '0'] + $this->form());
+        $this->assertSame(1, (int) $this->container['primerDocModel']->get($id)['current_revision']);
+        $this->assertSame(['project'], array_column($this->attachments()->liveAt($id, self::NOW), 'scope_type'));
+    }
+
+    public function testManagerReplacesAttachmentsAndInvalidScopeKeepsRevision(): void
+    {
+        $id = $this->doc('Original', $this->project);
+        [$status] = $this->visit('manager', "primer/doc/$id/edit", [
+            'attachments' => [['scope_type' => 'project', 'scope_id' => (string) $this->otherProject]],
+        ] + $this->form());
+        $this->assertSame(400, $status);
+        $this->assertSame(1, (int) $this->container['primerDocModel']->get($id)['current_revision']);
+
+        [$status] = $this->visit('manager', "primer/doc/$id/edit", [
+            'attachments' => [['scope_type' => 'swimlane', 'scope_id' => (string) $this->swimlanes['Design']]],
+        ] + $this->form());
+        $this->assertSame(302, $status);
+        $this->assertSame(['swimlane'], array_column($this->attachments()->liveAt($id, self::NOW), 'scope_type'));
+    }
+
+    public function testConflictRetainsSubmittedBodyAndRefreshesRevision(): void
+    {
+        $id = $this->doc('Original', $this->project);
+        $this->container['primerDocModel']->save($id, 'Other edit', [], $this->users['member'], 1);
+        [$status, $html] = $this->visit('member', "primer/doc/$id/edit", ['body' => 'My <draft>'] + $this->form());
+        $this->assertSame(409, $status);
+        $this->assertStringContainsString('This doc changed since you opened it (now r2). Your text is kept below.', $html);
+        $this->assertStringContainsString('My &lt;draft&gt;', $html);
+        $this->assertMatchesRegularExpression('/name="expected_revision"[^>]*value="2"/', $html);
+        $this->assertSame('Other edit', $this->container['primerDocModel']->get($id)['revision']['body']);
+    }
+
+    public function testSecretWarningIsDisplayedAfterSuccessfulSave(): void
+    {
+        $id = $this->doc('Original', $this->project);
+        $body = 'token=sample1234';
+        [$status] = $this->visit('member', "primer/doc/$id/edit", ['body' => $body] + $this->form());
+        $this->assertSame(302, $status);
+        $this->assertSame($body, $this->container['primerDocModel']->get($id)['revision']['body']);
+
+        [, $html] = $this->visit('member', 'primer/project/'.$this->project);
+        $this->assertStringContainsString('data-slot="callout"', $html);
+        $this->assertStringContainsString('assignment', $html);
+        $this->assertStringContainsString('Vault', $html);
+        $this->assertStringNotContainsString($body, $html);
+    }
+
+    public function testPreviewUsesCoreMarkdownOrBroadsideAndRequiresPost(): void
+    {
+        $path = 'primer/preview';
+        $this->assertForbidden('member', $path);
+        $draft = ['body' => '**Preview**', 'project_id' => (string) $this->project];
+        $this->assertForbidden('member', $path, $draft);
+        $post = $draft + ['csrf_token' => $this->container['token']->getReusableCSRFToken()];
+        [$status, $html] = $this->visit('member', $path, $post);
+        $this->assertSame(200, $status);
+        $this->assertStringContainsString('<strong>Preview</strong>', $html);
+
+        $this->container['broadsideRenderer'] = new class {
+            public function render(string $body, string $type): string
+            {
+                return '<p>'.htmlspecialchars($type.' via Broadside '.$body).'</p>';
+            }
+        };
+        [, $html] = $this->visit('member', $path, $post);
+        $this->assertSame('<p>markdown via Broadside **Preview**</p>', $html);
+    }
+
+    public function testTitlesUseReadableProjectAndGlobalDocuments(): void
+    {
+        $this->doc('Project Guide', $this->project);
+        $this->doc('Suite Guide', null);
+        $this->doc('Other Guide', $this->otherProject);
+        [$status, $json] = $this->visit('viewer', 'primer/project/'.$this->project.'/titles');
+        $this->assertSame(200, $status);
+        $this->assertSame(['Project Guide', 'Suite Guide'], json_decode($json, true, flags: JSON_THROW_ON_ERROR));
+    }
+
+    public function testViewerCannotEditAndOutsiderCannotUseProjectRoutes(): void
+    {
+        $id = $this->doc('Original', $this->project);
+        $edit = "primer/doc/$id/edit";
+        $new = 'primer/project/'.$this->project.'/new';
+        foreach ([$edit, $new] as $path) {
+            $this->assertForbidden('viewer', $path);
+            $this->assertForbidden('viewer', $path, $this->form());
+        }
+
+        foreach ([$edit, $new, 'primer/project/'.$this->project, 'primer/project/'.$this->project.'/titles'] as $path) {
+            $this->assertForbidden('outsider', $path);
+        }
+        $this->assertForbidden('outsider', 'primer/preview', [
+            'body' => 'Preview', 'project_id' => (string) $this->project,
+            'csrf_token' => $this->container['token']->getReusableCSRFToken(),
+        ]);
+        $this->assertForbidden('member', 'primer/doc/'.$this->doc('Global', null).'/edit');
+    }
+
+    private function doc(string $title, ?int $project): int
+    {
+        return $this->container['primerDocModel']->create($project, ['title' => $title, 'tier' => 'always'], $this->users['manager']);
+    }
+
+    private function attachments(): AttachmentModel
+    {
+        return new AttachmentModel($this->container);
+    }
+
+    private function form(): array
+    {
+        return [
+            'csrf_token' => $this->container['token']->getCSRFToken(),
+            'title' => 'Updated',
+            'description' => 'Summary',
+            'tier' => 'optional',
+            'body' => 'Draft',
+            'expected_revision' => '1',
+        ];
+    }
+
+    private function assertForbidden(string $user, string $path, ?array $post = null): void
+    {
+        try {
+            $this->visit($user, $path, $post);
+            $this->fail("$user reached $path");
+        } catch (AccessForbiddenException) {
+            $this->addToAssertionCount(1);
+        }
+    }
+
+    private function visit(string $user, string $path, ?array $post = null): array
+    {
+        $_SESSION['user'] = $this->container['userModel']->getById($this->users[$user]) + ['theme' => 'auto'];
+        parse_str(parse_url($path, PHP_URL_QUERY) ?? '', $query);
+        $this->container['request'] = new Request($this->container, [
+            'REQUEST_METHOD' => $post === null ? 'GET' : 'POST',
+            'PHP_SELF' => '/index.php',
+            'REQUEST_URI' => '/'.$path,
+            'QUERY_STRING' => parse_url($path, PHP_URL_QUERY) ?? '',
+        ], $query, $post ?? []);
+        $response = $this->getMockBuilder(Response::class)->setConstructorArgs([$this->container])
+            ->onlyMethods(['send'])->getMock();
+        $this->container['response'] = $response;
+        $router = $this->container['router'];
+        $router->dispatch();
+        $this->assertSame('Primer', $router->getPlugin());
+        $this->assertSame('ContextController', $router->getController());
+        (new ContextController($this->container))->{$router->getAction()}();
+
+        return array_map(static fn (string $key) => (new ReflectionProperty(Response::class, $key))->getValue($response),
+            ['httpStatusCode', 'httpBody']);
+    }
+}

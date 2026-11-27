@@ -4,6 +4,7 @@ namespace Kanboard\Plugin\Primer;
 
 use Kanboard\Core\Plugin\Base;
 use Kanboard\Plugin\Primer\Api\PrimerProcedure;
+use Kanboard\Plugin\Primer\Model\Access;
 use Kanboard\Plugin\Primer\Model\Clock;
 use Kanboard\Plugin\Primer\Model\DocModel;
 use Kanboard\Plugin\Primer\Model\Packer;
@@ -19,6 +20,24 @@ class Plugin extends Base
         }
         $this->container['primerDocModel'] = static fn ($container): DocModel => new DocModel($container);
         $this->container['primerPacker'] = static fn ($container): Packer => new Packer(new Providers($container));
+
+        foreach ([
+            'index' => 'primer/project/:project_id',
+            'edit' => 'primer/doc/:doc_id/edit',
+            'create' => 'primer/project/:project_id/new',
+            'preview' => 'primer/preview',
+            'titles' => 'primer/project/:project_id/titles',
+        ] as $action => $path) {
+            $this->route->addRoute($path, 'ContextController', $action, 'Primer');
+        }
+
+        $access = new Access($this->container);
+        foreach (['template:project:dropdown', 'template:project-header:view-switcher', 'template:project:sidebar'] as $hook) {
+            $this->helper->hook->attachCallable($hook, 'Primer:project/menu_item', fn (array $project): array => [
+                'canReadContext' => $access->can((int) $this->userSession->getId(), (int) $project['id'], 'read'),
+                'showIcon' => $hook !== 'template:project:sidebar',
+            ]);
+        }
 
         if (isset($this->container['api'])) {
             $procedure = new PrimerProcedure(new PrimerApiModel($this->container));
