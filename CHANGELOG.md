@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0
+## 1.0.0 — 2026-11-27
 
 - **Curated context docs.** A project Context tab lists Markdown docs by layer. The editor has a live preview, a frontmatter form, `[[wikilink]]` autocomplete, revision history with a line diff, and invalidate-with-a-reason. Every save keeps an immutable revision with a SHA-256 hash. App admins keep a global layer in Settings.
 - **Scoped bundles.** Docs attach to the suite, a project, a swimlane, a task, or a tag, column or category rule. `contextGet` gathers them global → project → swimlane → task and returns one Markdown bundle: an index of every doc in scope, the `always` tier in full, then `optional` docs in layer shares. Docs are never truncated; a bundle that can't fit fails with `-32001 context_overflow`.
