@@ -5,6 +5,7 @@ namespace Kanboard\Plugin\Primer;
 use Kanboard\Core\Plugin\Base;
 use Kanboard\Plugin\Primer\Model\Clock;
 use Kanboard\Plugin\Primer\Model\DocModel;
+use Kanboard\Plugin\Primer\Model\Packer;
 
 class Plugin extends Base
 {
@@ -14,6 +15,7 @@ class Plugin extends Base
             $this->container['primerClock'] = $this->container->protect(new Clock(static fn (): int => time()));
         }
         $this->container['primerDocModel'] = static fn ($container): DocModel => new DocModel($container);
+        $this->container['primerPacker'] = static fn (): Packer => new Packer();
     }
 
     public function getPluginName(): string
