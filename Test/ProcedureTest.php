@@ -1,0 +1,248 @@
+<?php
+
+use JsonRPC\Exception\AccessDeniedException;
+use JsonRPC\Request\RequestParser;
+use JsonRPC\Server;
+use Kanboard\Plugin\Primer\Api\PrimerProcedure;
+use Kanboard\Plugin\Primer\Model\AttachmentModel;
+use KanboardTests\units\Base;
+
+require_once __DIR__.'/PrimerHarness.php';
+
+class ProcedureTest extends Base
+{
+    use PrimerHarness;
+
+    private const METHODS = ['contextDocGet', 'contextDocList', 'contextExport', 'contextGet', 'contextNoteAppend'];
+    private int $now = self::NOW;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->container['api'] = new Server();
+        $this->setUpPrimer();
+        $this->container['primerClock'] = $this->container->protect(fn (): int => $this->now);
+        $this->loginAs('viewer');
+    }
+
+    public function testAllProjectRolesCanReadByTaskAndUseTheConfiguredDefaultBudget(): void
+    {
+        $task = $this->task($this->project);
+        $id = $this->doc('Runbook', body: 'Restart the worker.', tier: 'always');
+        $bundle = $this->call('contextGet', ['task_id' => $task]);
+        $this->assertSame(8000, $bundle['budget']);
+
+        $this->container['configModel']->save(['primer_default_budget' => '4000']);
+        $this->container['memoryCache']->flush();
+        foreach (['viewer', 'member', 'manager', 'bot'] as $user) {
+            $this->loginAs($user);
+            $bundle = $this->call('contextGet', ['task_id' => $task, 'budget' => 0]);
+            $this->assertSame(4000, $bundle['budget']);
+            $this->assertSame(self::NOW, $bundle['as_of']);
+            $this->assertStringContainsString('Restart the worker.', $bundle['markdown']);
+            $this->assertSame((int) ceil(strlen($bundle['markdown']) / 3), $bundle['tokens_estimate']);
+            $this->assertSame([[
+                'id' => $id, 'revision' => 1, 'title' => 'Runbook',
+                'tier' => 'always', 'layer' => 'project', 'included' => true,
+            ]], $bundle['docs']);
+        }
+    }
+
+    public function testReplayAcceptsIso8601AndUnixTimestamps(): void
+    {
+        $id = $this->doc('Design guide', body: 'First version', tier: 'always');
+        $attachments = new AttachmentModel($this->container);
+        $attachments->detach((int) $attachments->liveAt($id, $this->now)[0]['id']);
+        $attachments->attach($id, 'swimlane', $this->swimlanes['Design'], $this->users['manager']);
+        $this->now++;
+        $this->container['primerDocModel']->save($id, 'Second version', [], $this->users['member'], 1);
+
+        $scope = ['project_id' => $this->project, 'swimlane_id' => $this->swimlanes['Design'], 'budget' => 16000];
+        $bundle = $this->call('contextGet', $scope + ['as_of' => gmdate('c', self::NOW)]);
+        $this->assertSame($bundle, $this->call('contextGet', $scope + ['as_of' => self::NOW]));
+        $this->assertSame(self::NOW, $bundle['as_of']);
+        $this->assertSame(16000, $bundle['budget']);
+        $this->assertSame('swimlane', $bundle['docs'][0]['layer']);
+        $this->assertStringContainsString('First version', $bundle['markdown']);
+        $this->assertStringNotContainsString('Second version', $bundle['markdown']);
+        $this->assertSame([], $this->call('contextGet', ['project_id' => $this->project])['docs']);
+    }
+
+    public static function invalidDates(): array
+    {
+        return [['garbage'], ['tomorrow'], ['2025-02-30T12:00:00Z'], ['2025-99-99T12:00:00Z'], [[]], [1.25]];
+    }
+
+    /** @dataProvider invalidDates */
+    public function testInvalidAsOfThrowsInvalidArgumentException(mixed $asOf): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->call('contextGet', ['project_id' => $this->project, 'as_of' => $asOf]);
+    }
+
+    public function testOverflowIsSerializedWithTheFrozenCodeAndData(): void
+    {
+        $id = $this->doc('Runbook', body: str_repeat('body ', 100), tier: 'always');
+        $server = $this->container['api'];
+        $response = RequestParser::create()
+            ->withProcedureHandler($server->getProcedureHandler())
+            ->withMiddlewareHandler($server->getMiddlewareHandler())
+            ->withPayload([
+                'jsonrpc' => '2.0', 'id' => 1, 'method' => 'contextGet',
+                'params' => ['project_id' => $this->project, 'budget' => 10],
+            ])->parse();
+
+        $error = json_decode($response, true)['error'];
+        $this->assertSame(-32001, $error['code']);
+        $this->assertSame('context_overflow', $error['message']);
+        $data = $error['data'];
+        $this->assertSame(10, $data['budget']);
+        $this->assertSame(8, $data['usable']);
+        $this->assertGreaterThan(8, $data['needed']);
+        $this->assertSame([[
+            'id' => $id, 'title' => 'Runbook', 'layer' => 'project',
+            'tokens' => (int) ceil(strlen("\n\n## Runbook (doc $id r1 · project)\n\n".str_repeat('body ', 100)) / 3),
+        ]], $data['docs']);
+    }
+
+    public function testDocReadsPreferProjectTitlesAndFallBackToGlobal(): void
+    {
+        $common = $this->doc('0', projectId: 0, body: 'Suite operations');
+        $global = $this->doc('Shared guide', projectId: 0);
+        $local = $this->doc('Opérations', body: 'Original');
+        $globalSameTitle = $this->doc('Opérations', projectId: 0);
+        $this->container['primerDocModel']->save($local, 'Updated', [
+            'description' => 'Current description', 'replaces_id' => $common,
+        ], $this->users['member'], 1);
+        (new AttachmentModel($this->container))->attach($local, 'swimlane', $this->swimlanes['Design'], $this->users['manager']);
+
+        $scope = ['project_id' => $this->project];
+        $old = $this->call('contextDocGet', $scope + ['title' => 'OPÉRATIONS', 'revision' => 1]);
+        $this->assertSame([
+            'id' => $local,
+            'title' => 'Opérations',
+            'revision' => 1,
+            'hash' => hash('sha256', 'Original'),
+            'frontmatter' => [
+                'primer_id' => $local, 'revision' => 1, 'title' => 'Opérations',
+                'description' => 'Current description', 'tier' => 'optional',
+                'attach' => ['project', 'swimlane:Design'], 'replaces' => '[[0]]',
+                'valid_from' => self::NOW, 'valid_until' => null,
+            ],
+            'body' => 'Original',
+        ], $old);
+        $this->assertSame('Updated', $this->call('contextDocGet', ['doc_id' => $local])['body']);
+        $this->assertSame($global, $this->call('contextDocGet', $scope + ['title' => 'shared GUIDE'])['id']);
+        $this->assertSame($globalSameTitle, $this->call('contextDocGet', ['title' => 'opérations'])['id']);
+        $this->assertNull($this->call('contextDocGet', $scope + ['title' => 'Opérations', 'revision' => 99]));
+    }
+
+    public function testListsGlobalAndProjectSummariesWithLiveAttachmentsAndCurrentBodySearch(): void
+    {
+        $id = $this->doc('Design guide', body: 'legacykeyword');
+        $global = $this->doc('Suite guide', projectId: 0, body: 'blueprint');
+        $this->doc('Other guide', projectId: $this->otherProject, body: 'blueprint');
+        $attachments = new AttachmentModel($this->container);
+        $attachments->attach($id, 'swimlane', $this->swimlanes['Design'], $this->users['manager']);
+        $attachments->detach((int) $attachments->liveAt($id, $this->now)[0]['id']);
+        $this->now++;
+        $docs = $this->container['primerDocModel'];
+        $docs->save($id, 'blueprint', [], $this->users['member'], 1);
+        $docs->invalidate($id, $this->users['manager'], 'Outdated');
+        $scope = ['project_id' => $this->project];
+
+        $rows = $this->call('contextDocList', $scope);
+        $this->assertSame([$id, $global], array_column($rows, 'id'));
+        $this->assertSame($rows, $this->call('contextDocList', $scope + ['query' => 'blueprint']));
+        $this->assertSame([], $this->call('contextDocList', $scope + ['query' => 'legacykeyword']));
+        $this->assertSame(2, $rows[0]['revision']);
+        $this->assertSame(self::NOW, $rows[0]['valid_from']);
+        $this->assertSame($this->now, $rows[0]['valid_until']);
+        $this->assertSame(['swimlane'], array_column($rows[0]['attachments'], 'scope_type'));
+        $this->assertSame((string) $this->swimlanes['Design'], $rows[0]['attachments'][0]['scope_id']);
+        $this->assertArrayNotHasKey('body', $rows[0]);
+    }
+
+    public function testOutsiderCannotReadTheProjectOrUseGlobalFallbackFromItsTitleLookup(): void
+    {
+        $docId = $this->doc('Private guide');
+        $this->doc('Suite guide', projectId: 0);
+        $task = $this->task($this->project);
+        $this->loginAs('outsider');
+
+        $this->assertDenied('contextGet', ['task_id' => $task]);
+        $this->assertDenied('contextGet', ['task_id' => $task, 'project_id' => $this->otherProject]);
+        $this->assertDenied('contextDocGet', ['doc_id' => $docId]);
+        $this->assertDenied('contextDocGet', ['doc_id' => $docId, 'revision' => 99]);
+        $this->assertDenied('contextDocGet', ['project_id' => $this->project, 'title' => 'PRIVATE GUIDE']);
+        $this->assertDenied('contextDocGet', ['project_id' => $this->project, 'title' => 'Suite guide']);
+        $this->assertDenied('contextDocList', ['project_id' => $this->project]);
+    }
+
+    public function testApplicationCredentialIsDeniedEvenWithAUserSession(): void
+    {
+        $this->loginAs('manager');
+        $this->container['api']->setAuthenticationHeader('PRIMER-TEST-AUTH');
+        foreach ([
+            'contextGet' => ['project_id' => $this->project],
+            'contextDocGet' => ['project_id' => $this->project, 'title' => 'Guide'],
+            'contextDocList' => ['project_id' => $this->project],
+            'contextNoteAppend' => ['scope_type' => 'project', 'scope_id' => $this->project, 'body' => 'Note'],
+            'contextExport' => ['project_id' => $this->project],
+        ] as $method => $params) {
+            $this->assertDenied($method, $params);
+        }
+    }
+
+    public function testProcedureClassExposesOnlyTheFrozenMethods(): void
+    {
+        $reflection = new ReflectionClass(PrimerProcedure::class);
+        $methods = [];
+        foreach ($reflection->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
+            if (!$method->isConstructor()) {
+                $methods[] = $method->getName();
+            }
+        }
+        sort($methods);
+        $this->assertSame(self::METHODS, $methods);
+        $this->expectException(BadFunctionCallException::class);
+        $this->call('contextDocCreate', ['project_id' => $this->project]);
+    }
+
+    private function loginAs(string $user): void
+    {
+        $_SESSION['user'] = $this->container['userModel']->getById($this->users[$user]);
+        $this->container['api'] = new Server('', [
+            'PHP_AUTH_USER' => $user,
+            'HTTP_PRIMER_TEST_AUTH' => base64_encode('jsonrpc:test-token'),
+        ], procedureHandler: $this->container['api']->getProcedureHandler());
+    }
+
+    private function task(int $projectId): int
+    {
+        return (int) $this->container['taskCreationModel']->create(['title' => 'Work item', 'project_id' => $projectId]);
+    }
+
+    private function doc(string $title, ?int $projectId = null, string $body = '', string $tier = 'optional'): int
+    {
+        $projectId ??= $this->project;
+        return $this->container['primerDocModel']->create(
+            $projectId ?: null, compact('title', 'body', 'tier'), $this->users['member']
+        );
+    }
+
+    private function call(string $method, array $params): mixed
+    {
+        return $this->container['api']->getProcedureHandler()->executeProcedure($method, $params);
+    }
+
+    private function assertDenied(string $method, array $params): void
+    {
+        try {
+            $this->call($method, $params);
+            $this->fail("Expected $method to deny access.");
+        } catch (AccessDeniedException $error) {
+            $this->assertInstanceOf(AccessDeniedException::class, $error);
+        }
+    }
+}

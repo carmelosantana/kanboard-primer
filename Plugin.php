@@ -3,9 +3,11 @@
 namespace Kanboard\Plugin\Primer;
 
 use Kanboard\Core\Plugin\Base;
+use Kanboard\Plugin\Primer\Api\PrimerProcedure;
 use Kanboard\Plugin\Primer\Model\Clock;
 use Kanboard\Plugin\Primer\Model\DocModel;
 use Kanboard\Plugin\Primer\Model\Packer;
+use Kanboard\Plugin\Primer\Model\PrimerApiModel;
 
 class Plugin extends Base
 {
@@ -16,6 +18,14 @@ class Plugin extends Base
         }
         $this->container['primerDocModel'] = static fn ($container): DocModel => new DocModel($container);
         $this->container['primerPacker'] = static fn (): Packer => new Packer();
+
+        if (isset($this->container['api'])) {
+            $procedure = new PrimerProcedure(new PrimerApiModel($this->container));
+            $handler = $this->api->getProcedureHandler();
+            foreach (['contextGet', 'contextDocGet', 'contextDocList', 'contextNoteAppend', 'contextExport'] as $method) {
+                $handler->withClassAndMethod($method, $procedure);
+            }
+        }
     }
 
     public function getPluginName(): string
