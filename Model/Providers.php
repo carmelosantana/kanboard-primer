@@ -18,6 +18,7 @@ final class Providers extends Base
                 continue;
             }
             if (!is_array($descriptors)) {
+                $this->logger->warning('Primer: skipped provider listener ('.gettype($descriptors).')');
                 continue;
             }
 
@@ -39,8 +40,47 @@ final class Providers extends Base
 
     public function expandEmbeds(string $body): string
     {
-        return preg_replace_callback('/!\[\[([a-z][a-z0-9_-]*):([0-9]+)@([0-9]+)\]\]/', function (array $match): string {
-            [, $type, $rawId, $rawVersion] = $match;
+        if (!str_contains($body, '![[')) {
+            return $body;
+        }
+
+        // Fences take precedence over inline spans. The closing run can be longer than the opener.
+        $fencePattern = <<<'REGEX'
+        #(*ANYCRLF)(*BSR_ANYCRLF)
+        ^[ ]{0,3}(?<fence>(?<mark>[`~])\k<mark>{2,}+)
+        (?:(?<=`)[^`\r\n]*|(?<=~)[^\r\n]*)(?:\R|\z)
+        (?s:.*?)(?:^[ ]{0,3}\k<fence>\k<mark>*[ \t]*(?=\R|\z)|\z)
+        #mx
+        REGEX;
+        if (preg_match_all($fencePattern, $body, $matches, PREG_OFFSET_CAPTURE) === false) {
+            return $body;
+        }
+
+        $expanded = '';
+        $offset = 0;
+        foreach ($matches[0] as [$fence, $start]) {
+            $expanded .= $this->expandProseEmbeds(substr($body, $offset, $start - $offset)).$fence;
+            $offset = $start + strlen($fence);
+        }
+
+        return $expanded.$this->expandProseEmbeds(substr($body, $offset));
+    }
+
+    private function expandProseEmbeds(string $body): string
+    {
+        // Inline spans close on an equal-length backtick run within the paragraph.
+        $pattern = <<<'REGEX'
+        #(*BSR_ANYCRLF)
+          \\[\\`] (*SKIP)(*F)
+        | (?<ticks>`++) (?:[^`\r\n]++|(?!\R[ \t]*\R)\R|(?!\k<ticks>(?!`))`++)*+
+          \k<ticks>(?!`) (*SKIP)(*F)
+        | `++ (*SKIP)(*F)
+        | !\[\[(?<type>[a-z][a-z0-9_-]*):(?<id>[0-9]+)@(?<version>[0-9]+)\]\]
+        #x
+        REGEX;
+
+        return preg_replace_callback($pattern, function (array $match): string {
+            ['type' => $type, 'id' => $rawId, 'version' => $rawVersion] = $match;
             $id = filter_var(ltrim($rawId, '0') ?: '0', FILTER_VALIDATE_INT);
             $version = filter_var(ltrim($rawVersion, '0') ?: '0', FILTER_VALIDATE_INT);
             if ($id === false || $version === false) {
@@ -59,7 +99,7 @@ final class Providers extends Base
             }
 
             return "[$type $id v$version](primer:embed/$type/$id@$version)";
-        }, $body);
+        }, $body) ?? $body;
     }
 
     private function invalidReason(array $descriptor, array $providers): ?string

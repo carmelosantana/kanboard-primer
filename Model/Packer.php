@@ -163,6 +163,7 @@ final class Packer
         foreach ($resolved['docs'] ?? [] as $entry) {
             $row = $this->docRow($entry['doc'], $entry['revision'], $entry['layer']);
             ['id' => $id, 'title' => $title, 'revision' => $revision, 'layer' => $layer] = $row['doc'];
+            $title = $this->singleLine($title);
             $body = $entry['revision']['body'];
             $row['section'] = "\n\n## $title (doc $id r$revision · $layer)\n\n".($this->providers?->expandEmbeds($body) ?? $body);
             $rows[] = $row;
@@ -181,10 +182,6 @@ final class Packer
             $row['line'] .= ' · replaced by '.$this->indexText($entry['by']['title']);
             $rows[] = $row;
         }
-        foreach ($resolved['providers'] ?? [] as $provider) {
-            $rows[] = $this->indexRow($provider, null, $provider['layer'], 'primer:provider/'.$provider['id']);
-        }
-
         foreach ($this->providers?->collect() ?? [] as $provider) {
             ['id' => $id, 'title' => $title, 'layer' => $layer] = $provider;
             $row = $this->indexRow($provider, null, $layer, 'primer:provider/'.$id);
@@ -239,6 +236,11 @@ final class Packer
 
     private function indexText(string $text): string
     {
-        return strtr(preg_replace('/[\r\n]+/', ' ', $text), ['\\' => '\\\\', '[' => '\[', ']' => '\]']);
+        return strtr($this->singleLine($text), ['\\' => '\\\\', '[' => '\[', ']' => '\]']);
+    }
+
+    private function singleLine(string $text): string
+    {
+        return preg_replace('/[\r\n]+/', ' ', $text);
     }
 }

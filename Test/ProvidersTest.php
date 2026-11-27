@@ -38,6 +38,7 @@ class ProvidersTest extends Base
         $first = $this->descriptor('suite:first');
         $second = $this->descriptor('suite:second');
         $hook->on('primer:providers', static fn () => [$first]);
+        $hook->on('primer:providers', static fn () => 'Private malformed response');
         $hook->on('primer:providers', static fn () => throw new LogicException('Private listener details'));
         $hook->on('primer:providers', fn () => [
             new stdClass(),
@@ -52,6 +53,7 @@ class ProvidersTest extends Base
 
         $this->assertSame([$first, $second], (new Providers($this->container))->collect());
         foreach ([
+            'Primer: skipped provider listener (string)',
             'Primer: skipped provider "" (invalid id)',
             'Primer: skipped provider "Bad ID" (invalid id)',
             'Primer: skipped provider "suite:first" (duplicate id)',
@@ -62,7 +64,7 @@ class ProvidersTest extends Base
         ] as $message) {
             $this->assertContains($message, $messages);
         }
-        $this->assertStringNotContainsString('Private listener details', implode("\n", $messages));
+        $this->assertStringNotContainsString('Private', implode("\n", $messages));
     }
 
     public function testPacksApplicableProvidersWithTheRemainingLayerShare(): void
@@ -180,6 +182,45 @@ class ProvidersTest extends Base
         $large = $this->pack($resolved, 1000);
         $this->assertTrue($large['docs'][0]['included']);
         $this->assertStringEndsWith(str_repeat('embedded ', 100), $large['markdown']);
+    }
+
+    public function testExpandsEmbedsOnlyOutsideFencesAndInlineCode(): void
+    {
+        $calls = [];
+        $this->container['hook']->on('primer:embed', static function (...$args) use (&$calls): string {
+            $calls[] = $args;
+
+            return 'Rendered artifact';
+        });
+        $examples = <<<'MARKDOWN'
+        ````md
+        ![[artifact:1@3]]
+        ```
+        ![[artifact:2@3]]
+        ````
+
+        ~~~
+        ![[artifact:3@3]]
+        ~~~~
+
+        `![[artifact:4@3]]` and `` `![[artifact:5@3]]` ``
+        MARKDOWN;
+        $unclosed = "~~~\n![[artifact:6@3]]";
+
+        $result = $this->pack(['docs' => [
+            $this->doc($examples."\n\n![[artifact:12@3]]\n\n".$unclosed),
+        ]]);
+
+        $this->assertSame([['artifact', 12, 3]], $calls);
+        $this->assertStringEndsWith($examples."\n\nRendered artifact\n\n".$unclosed, $result['markdown']);
+    }
+
+    public function testReplayOnlyUsesProvidersRegisteredWithTheHook(): void
+    {
+        $result = $this->pack(['providers' => [$this->descriptor('legacy')]], replay: true);
+
+        $this->assertSame([], $result['docs']);
+        $this->assertSame("# Context\n\n## Index", $result['markdown']);
     }
 
     private function descriptor(string $id, array $overrides = []): array

@@ -43,19 +43,13 @@ class PackerTest extends Base
                 ['doc' => $retired['doc'] + ['revision' => $retired['revision'], 'layer' => 'project'],
                  'by' => ['id' => 2, 'title' => 'Alpha']],
             ],
-            'providers' => [[
-                'id' => 'suite:live', 'title' => 'Live', 'description' => 'Status',
-                'tier' => 'optional', 'layer' => 'project',
-                'render' => static fn () => throw new LogicException('Provider rendering belongs to Task 11'),
-            ]],
         ]);
 
         $expected = "# Context\n\n## Index\n".
             "- [Zulu](primer:doc/1@2) — Summary · always · project\n".
             "- [Alpha](primer:doc/2@2) — Summary · always · project\n".
             "- [Notes — bot](primer:doc/3@3) — 2 entries · optional · task\n".
-            "- [Retired](primer:doc/4@2) — Summary · always · project · replaced by Alpha\n".
-            "- [Live](primer:provider/suite:live) — Status · optional · project\n\n".
+            "- [Retired](primer:doc/4@2) — Summary · always · project · replaced by Alpha\n\n".
             "## Zulu (doc 1 r2 · project)\n\n  Suite rules\r\n\r\n[artifact 12 v3](primer:embed/artifact/12@3)\n ".
             "\n\n## Alpha (doc 2 r2 · project)\n\n".$secondBody;
         $this->assertSame([
@@ -67,7 +61,6 @@ class PackerTest extends Base
                 $this->summary(2, 'Alpha', 'always', 'project', true),
                 $this->summary(3, 'Notes — bot', 'optional', 'task', false, 3),
                 $this->summary(4, 'Retired', 'always', 'project', false),
-                $this->summary('suite:live', 'Live', 'optional', 'project', false, null),
             ],
         ], $result);
     }
@@ -144,6 +137,16 @@ class PackerTest extends Base
             '- [Rules\] \[Ops](primer:doc/1@2) — Use \[Ops\] for handoffs · always · project · replaced by New \[rules\]',
             $result['markdown']
         );
+        $this->assertSame($title, $result['docs'][0]['title']);
+    }
+
+    public function testDocHeadingFlattensLineBreaksAndPreservesBrackets(): void
+    {
+        $title = "Rules\r\n[Ops]";
+        $result = $this->pack(['docs' => [$this->entry(1, $title, 'always', 'project', 'Guide body')]]);
+
+        $this->assertStringContainsString('- [Rules \[Ops\]](primer:doc/1@2)', $result['markdown']);
+        $this->assertStringEndsWith("## Rules [Ops] (doc 1 r2 · project)\n\nGuide body", $result['markdown']);
         $this->assertSame($title, $result['docs'][0]['title']);
     }
 
