@@ -45,7 +45,7 @@ final class PrimerApiModel extends Base
         $budget = $this->integer($budget, 'budget') ?: (int) $this->configModel->get('primer_default_budget', 8000);
         $replay = $asOf !== '';
         $asOf = $this->timestamp($asOf);
-        $resolved = (new ScopeResolver($this->container))->resolve($scope, $asOf);
+        $resolved = (new ScopeResolver($this->container))->resolve($scope, $replay ? $asOf : null);
 
         // The resolver rereads the task. A concurrent move must not expose docs from its new project.
         if ($taskId !== 0) {

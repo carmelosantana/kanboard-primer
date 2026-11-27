@@ -69,6 +69,23 @@ class ProcedureTest extends Base
         $this->assertSame([], $this->call('contextGet', ['project_id' => $this->project])['docs']);
     }
 
+    public function testContextGetExcludesFlagOnlyRemovalsFromLiveBundles(): void
+    {
+        $id = $this->doc('Runbook', body: 'Restart the worker.', tier: 'always');
+        $this->container['db']->table('primer_docs')->eq('id', $id)->update([
+            'is_removed' => 1,
+            'removed_at' => null,
+        ]);
+        $scope = ['project_id' => $this->project];
+
+        $live = $this->call('contextGet', $scope);
+        $this->assertSame([], $live['docs']);
+        $this->assertStringNotContainsString('Runbook', $live['markdown']);
+
+        $replay = $this->call('contextGet', $scope + ['as_of' => self::NOW]);
+        $this->assertSame([$id], array_column($replay['docs'], 'id'));
+    }
+
     public static function providerRequests(): array
     {
         return [

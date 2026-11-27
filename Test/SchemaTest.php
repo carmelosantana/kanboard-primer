@@ -63,11 +63,22 @@ class SchemaTest extends Base
         }
     }
 
-    public function testDocRemovalTimestampDefaultsToNullAndStoresAnInteger(): void
+    public function testDocRemovalTimestampDefaultsToNullAndSupportsDatesBeyond2038(): void
     {
         $this->assertNull($this->pdo->query('SELECT removed_at FROM primer_docs')->fetchColumn());
-        $this->pdo->prepare('UPDATE primer_docs SET removed_at = ? WHERE id = ?')->execute([200, $this->docId]);
-        $this->assertSame(200, (int) $this->pdo->query('SELECT removed_at FROM primer_docs')->fetchColumn());
+
+        $removedAt = 4102444800; // 2100-01-01 UTC
+        $this->pdo->prepare('INSERT INTO primer_docs
+            (project_id, title, description, kind, tier, valid_from, current_revision, creator_id,
+             created_at, updated_at, is_removed, removed_at)
+            SELECT project_id, title, description, kind, tier, valid_from, current_revision, creator_id,
+                   created_at, updated_at, 1, ?
+            FROM primer_docs WHERE id = ?')
+            ->execute([$removedAt, $this->docId]);
+        $this->assertSame(
+            $removedAt,
+            (int) $this->pdo->query('SELECT removed_at FROM primer_docs WHERE removed_at IS NOT NULL')->fetchColumn(),
+        );
     }
 
     public function testFullTextSearchFindsRevisionBody(): void
