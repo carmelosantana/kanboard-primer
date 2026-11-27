@@ -2,6 +2,7 @@
 
 use JsonRPC\Exception\AccessDeniedException;
 use Kanboard\Plugin\Primer\Model\AttachmentModel;
+use Kanboard\Plugin\Primer\Model\DocModel;
 use Kanboard\Plugin\Primer\Model\NoteModel;
 use Kanboard\Plugin\Primer\Model\ScopeResolver;
 use KanboardTests\units\Base;
@@ -71,6 +72,26 @@ class NoteModelTest extends Base
     {
         $this->expectException(AccessDeniedException::class);
         (new NoteModel($this->container))->append('swimlane', $this->swimlanes['Design'], 'Denied', 0, $this->users['outsider']);
+    }
+
+    public function testNoteAppendAndCuratedSaveUseTheSameDocTransaction(): void
+    {
+        $docs = new class ($this->container) extends DocModel {
+            public int $transactions = 0;
+
+            public function transaction(callable $operation): mixed
+            {
+                $this->transactions++;
+                return parent::transaction($operation);
+            }
+        };
+        $this->container['primerDocModel'] = $docs;
+
+        (new NoteModel($this->container))->append('project', $this->project, 'First entry', 0, $this->users['bot']);
+        $this->assertSame(1, $docs->transactions);
+
+        $docs->saveCurated($this->project, null, ['title' => 'Runbook'], $this->users['member'], 0, null, self::NOW, null);
+        $this->assertSame(2, $docs->transactions);
     }
 
     public function testAnExistingCuratedTitleDoesNotPreventAnAppendOrGetOverwritten(): void

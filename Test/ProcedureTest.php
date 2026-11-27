@@ -436,6 +436,27 @@ class ProcedureTest extends Base
         ];
     }
 
+    public function testBlankNoteBodiesAreRejectedBeforeCreatingOrUpdatingAnything(): void
+    {
+        $scope = ['scope_type' => 'project', 'scope_id' => $this->project];
+        foreach ([0, 1] as $revision) {
+            foreach (['', " \t\r\n\f", "\u{00A0}"] as $body) {
+                try {
+                    $this->call('contextNoteAppend', $scope + ['body' => $body, 'expected_revision' => $revision]);
+                    $this->fail('The JSON-RPC handler accepted a blank note body.');
+                } catch (InvalidArgumentException $error) {
+                    $this->assertSame('body is empty', $error->getMessage());
+                }
+                $this->assertSame($revision, $this->container['db']->table('primer_docs')->count());
+                $this->assertSame($revision, $this->container['db']->table('primer_revisions')->count());
+                $this->assertSame($revision, $this->container['db']->table('primer_attachments')->count());
+            }
+            if ($revision === 0) {
+                $this->call('contextNoteAppend', $scope + ['body' => 'Safe entry']);
+            }
+        }
+    }
+
     /** @dataProvider invalidNoteParams */
     public function testNoteAppendRejectsInvalidInputs(array $params): void
     {

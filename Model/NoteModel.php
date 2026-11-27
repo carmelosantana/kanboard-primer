@@ -22,6 +22,9 @@ final class NoteModel extends Base
         if ($projectId === null || !(new Access($this->container))->can($userId, (int) $projectId, 'note')) {
             throw new AccessDeniedException();
         }
+        if (preg_match('/\A\s*\z/u', $body) === 1) {
+            throw new InvalidArgumentException('body is empty');
+        }
 
         $patterns = SecretLint::scan($body);
         if ($patterns !== []) {
