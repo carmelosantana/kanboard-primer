@@ -4,6 +4,7 @@ namespace Kanboard\Plugin\Primer;
 
 use Kanboard\Core\Plugin\Base;
 use Kanboard\Plugin\Primer\Model\Clock;
+use Kanboard\Plugin\Primer\Model\DocModel;
 
 class Plugin extends Base
 {
@@ -12,6 +13,7 @@ class Plugin extends Base
         if (!isset($this->container['primerClock'])) {
             $this->container['primerClock'] = $this->container->protect(new Clock(static fn (): int => time()));
         }
+        $this->container['primerDocModel'] = static fn ($container): DocModel => new DocModel($container);
     }
 
     public function getPluginName(): string
