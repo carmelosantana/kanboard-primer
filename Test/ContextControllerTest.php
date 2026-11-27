@@ -247,6 +247,51 @@ final class ContextControllerTest extends Base
         }
     }
 
+    public function testSaveCuratedRollsBackOnAttachmentFailureOnEveryEngine(): void
+    {
+        $id = $this->doc('Original', $this->project);
+        $db = $this->container['db'];
+        $model = $this->container['primerDocModel'];
+        $original = $model->get($id);
+        $attachments = $this->attachments()->liveAt($id, self::NOW);
+        $pdo = $db->getConnection();
+        $drop = match (DB_DRIVER) {
+            'mysql' => ["CREATE TRIGGER primer_test_fail BEFORE INSERT ON primer_attachments FOR EACH ROW
+                BEGIN IF NEW.scope_type = 'swimlane' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'primer test failure'; END IF; END",
+                'DROP TRIGGER IF EXISTS primer_test_fail'],
+            'postgres' => ["CREATE OR REPLACE FUNCTION primer_test_fail() RETURNS trigger AS \$\$
+                BEGIN IF NEW.scope_type = 'swimlane' THEN RAISE EXCEPTION 'primer test failure'; END IF; RETURN NEW; END \$\$ LANGUAGE plpgsql;
+                CREATE TRIGGER primer_test_fail BEFORE INSERT ON primer_attachments FOR EACH ROW EXECUTE FUNCTION primer_test_fail()",
+                'DROP TRIGGER IF EXISTS primer_test_fail ON primer_attachments; DROP FUNCTION IF EXISTS primer_test_fail()'],
+            default => ["CREATE TEMP TRIGGER primer_test_fail BEFORE INSERT ON primer_attachments
+                WHEN NEW.scope_type = 'swimlane' BEGIN SELECT RAISE(ABORT, 'primer test failure'); END",
+                'DROP TRIGGER IF EXISTS primer_test_fail'],
+        };
+        $pdo->exec($drop[0]);
+        $desired = [
+            ['scope_type' => 'project', 'scope_id' => $this->project],
+            ['scope_type' => 'swimlane', 'scope_id' => $this->swimlanes['Design']],
+        ];
+
+        try {
+            foreach ([[$id, 1], [null, 0]] as [$docId, $revision]) {
+                try {
+                    $model->saveCurated($this->project, $docId, ['title' => 'Changed', 'body' => 'Changed body'],
+                        $this->users['manager'], $revision, $desired, self::NOW, self::NOW + 60);
+                    $this->fail('The attachment failure should abort the save.');
+                } catch (\PDOException) {
+                }
+                $this->assertSame(1, $db->table('primer_docs')->count());
+                $this->assertSame(1, $db->table('primer_revisions')->count());
+                $this->assertSame(1, $db->table('primer_attachments')->count());
+                $this->assertSame($original, $model->get($id));
+                $this->assertSame($attachments, $this->attachments()->liveAt($id, self::NOW));
+            }
+        } finally {
+            $pdo->exec($drop[1]);
+        }
+    }
+
     public function testValidityEditUpdatesTimestampAndPreservesInvalidation(): void
     {
         $id = $this->doc('Original', $this->project);
