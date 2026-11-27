@@ -329,10 +329,15 @@ class ProcedureTest extends Base
         $this->doc('Global', projectId: 0);
         $this->doc('Foreign', projectId: $this->otherProject);
         $removed = $this->doc('Removed');
-        $expired = $this->doc('Expired');
+        $invalidated = $this->doc('Invalidated');
         $model = $this->container['primerDocModel'];
+        $manager = $this->users['manager'];
+        $model->saveCurated($this->project, null, ['title' => 'Expired', 'body' => 'Past'],
+            $manager, 0, null, self::NOW - 60, self::NOW - 1);
+        $model->saveCurated($this->project, null, ['title' => 'Scheduled', 'body' => 'Future'],
+            $manager, 0, null, self::NOW + 60, null);
         $model->remove($removed);
-        $model->invalidate($expired, $this->users['manager'], 'Outdated');
+        $model->invalidate($invalidated, $manager, 'Outdated');
         $model->save($id, 'Current', [], $this->users['member'], 1);
         $task = $this->task($this->project);
         (new AttachmentModel($this->container))->attach($id, 'task', $task, $this->users['manager']);
@@ -344,12 +349,19 @@ class ProcedureTest extends Base
         $this->assertDenied('contextExport', $args);
         $this->loginAs('member');
         $result = $this->call('contextExport', $args);
-        $this->assertSame(['0.md', 'a-guide.md', 'a-guide-2.md'], array_column($result['files'], 'path'));
+        $this->assertSame(['0.md', 'a-guide.md', 'a-guide-2.md', 'expired.md', 'invalidated.md', 'scheduled.md'],
+            array_column($result['files'], 'path'));
         $first = Frontmatter::parse($result['files'][1]['content']);
         $this->assertSame($id, $first['frontmatter']['primer_id']);
         $this->assertSame(2, $first['frontmatter']['revision']);
         $this->assertSame(['project', 'task:'.$task], $first['frontmatter']['attach']);
         $this->assertSame('Current', $first['body']);
+        $expired = Frontmatter::parse($result['files'][3]['content'])['frontmatter'];
+        $this->assertSame([self::NOW - 60, self::NOW - 1], [$expired['valid_from'], $expired['valid_until']]);
+        $invalidated = Frontmatter::parse($result['files'][4]['content'])['frontmatter'];
+        $this->assertSame(self::NOW, $invalidated['valid_until']);
+        $scheduled = Frontmatter::parse($result['files'][5]['content'])['frontmatter'];
+        $this->assertSame([self::NOW + 60, null], [$scheduled['valid_from'], $scheduled['valid_until']]);
     }
 
     public function testProcedureClassExposesOnlyTheFrozenMethods(): void

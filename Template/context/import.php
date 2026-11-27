@@ -24,7 +24,9 @@
                     <li><?= $this->text->e($file['path'].' — '.$file['reason']) ?></li>
                 <?php endforeach ?>
                 <?php foreach ($result['warnings'] as $file): ?>
-                    <li><?= $this->text->e(t('%s may contain secrets (%s).', $file['path'], implode(', ', $file['patterns']))) ?></li>
+                    <li><?= $this->text->e(isset($file['patterns'])
+                        ? t('%s may contain secrets (%s).', $file['path'], implode(', ', $file['patterns']))
+                        : $file['path'].' — '.$file['reason']) ?></li>
                 <?php endforeach ?>
             </ul>
         <?php endif ?>

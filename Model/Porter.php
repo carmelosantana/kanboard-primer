@@ -4,7 +4,7 @@ namespace Kanboard\Plugin\Primer\Model;
 
 use InvalidArgumentException;
 use Kanboard\Core\Base;
-use PDOException;
+use RuntimeException;
 
 final class Porter extends Base
 {
@@ -19,13 +19,10 @@ final class Porter extends Base
         foreach ($docs as $row) {
             $id = (int) $row['id'];
             $doc = $this->primerDocModel->get($id);
-            if ($doc === null || (int) $doc['is_removed'] !== 0 || !$this->primerDocModel->isValidAt($doc, $now)) {
+            if ($doc === null || (int) $doc['is_removed'] !== 0) {
                 continue;
             }
             $metadata = $this->frontmatter($doc, $attachments->liveAt($id, $now));
-            if ($metadata['attach'] === []) {
-                continue;
-            }
             $title = mb_strtolower($doc['title'], 'UTF-8');
             $slug = trim(preg_replace('/[^\p{L}\p{N}]+/u', '-', $title), '-');
             $slug = $slug === '' ? 'doc' : $slug;
@@ -55,12 +52,14 @@ final class Porter extends Base
                 if (isset($file['error'])) {
                     throw new InvalidArgumentException($file['error']);
                 }
-                $document = Frontmatter::parse($file['content']);
-                $patterns = SecretLint::scan($document['body']);
-                if ($patterns !== []) {
-                    $result['warnings'][] = ['path' => $file['path'], 'patterns' => $patterns];
+                $entry = $this->prepareImport($projectId, Frontmatter::parse($file['content']));
+                foreach ($entry['unknownAttachments'] as $item) {
+                    $result['warnings'][] = ['path' => $file['path'], 'reason' => 'unknown attach item: '.$item];
                 }
-                $pending[$index] = $this->prepareImport($projectId, $document);
+                if ($entry['attachments'] === []) {
+                    throw new InvalidArgumentException('No attachment could be resolved.');
+                }
+                $pending[$index] = $entry;
             } catch (InvalidArgumentException $error) {
                 $result['errors'][$index] = ['path' => $file['path'], 'reason' => $error->getMessage()];
             }
@@ -70,16 +69,28 @@ final class Porter extends Base
         do {
             $before = count($pending);
             foreach ($pending as $index => $entry) {
+                $path = $files[$index]['path'];
                 try {
-                    $outcome = $this->saveImport($projectId, $entry, $userId);
-                    if ($outcome === null) {
+                    $previousRevision = $this->saveImport($projectId, $entry, $userId);
+                    if ($previousRevision === null) {
                         continue;
                     }
-                    $result[$outcome]++;
+                    $result[$previousRevision === 0 ? 'created' : 'updated']++;
+                    $fileRevision = $entry['revision'];
+                    if ($previousRevision > 0 && $fileRevision !== null && $fileRevision < $previousRevision) {
+                        $result['warnings'][] = [
+                            'path' => $path,
+                            'reason' => "file is from revision $fileRevision; current is $previousRevision",
+                        ];
+                    }
+                    $patterns = SecretLint::scan($entry['fields']['body']);
+                    if ($patterns !== []) {
+                        $result['warnings'][] = ['path' => $path, 'patterns' => $patterns];
+                    }
                 } catch (InvalidArgumentException $error) {
-                    $result['errors'][$index] = ['path' => $files[$index]['path'], 'reason' => $error->getMessage()];
-                } catch (PDOException | RevisionConflict $error) {
-                    $result['errors'][$index] = ['path' => $files[$index]['path'], 'reason' => get_class($error)];
+                    $result['errors'][$index] = ['path' => $path, 'reason' => $error->getMessage()];
+                } catch (RuntimeException $error) {
+                    $result['errors'][$index] = ['path' => $path, 'reason' => get_class($error)];
                 }
                 unset($pending[$index]);
             }
@@ -101,7 +112,7 @@ final class Porter extends Base
     private function prepareImport(int $projectId, array $document): array
     {
         $metadata = $document['frontmatter'] + [
-            'primer_id' => null, 'title' => '', 'description' => '', 'tier' => 'optional',
+            'primer_id' => null, 'revision' => null, 'title' => '', 'description' => '', 'tier' => 'optional',
             'attach' => [], 'replaces' => null, 'valid_from' => null, 'valid_until' => null,
         ];
         foreach (['title', 'description', 'tier'] as $key) {
@@ -109,7 +120,7 @@ final class Porter extends Base
                 throw new InvalidArgumentException($key.' must be a string.');
             }
         }
-        foreach (['primer_id', 'valid_from', 'valid_until'] as $key) {
+        foreach (['primer_id', 'revision', 'valid_from', 'valid_until'] as $key) {
             if ($metadata[$key] !== null && !is_int($metadata[$key])) {
                 throw new InvalidArgumentException($key.' must be an integer.');
             }
@@ -127,10 +138,14 @@ final class Porter extends Base
             throw new InvalidArgumentException('A doc must have at least one attachment.');
         }
 
+        [$attachments, $unknownAttachments] = $this->resolveAttachments($projectId, $metadata['attach']);
+
         return [
             'id' => $metadata['primer_id'],
+            'revision' => $metadata['revision'],
             'fields' => array_intersect_key($metadata, array_flip(['title', 'description', 'tier'])) + ['body' => $document['body']],
-            'attachments' => $this->resolveAttachments($projectId, $metadata['attach']),
+            'attachments' => $attachments,
+            'unknownAttachments' => $unknownAttachments,
             'replacement' => $replacement,
             'from' => $metadata['valid_from'],
             'until' => $metadata['valid_until'],
@@ -141,6 +156,7 @@ final class Porter extends Base
     {
         $byName = [];
         $desired = [];
+        $unknown = [];
         $model = new AttachmentModel($this->container);
         foreach ($items as $item) {
             if (!is_string($item)) {
@@ -157,12 +173,13 @@ final class Porter extends Base
             try {
                 $scope = $model->validateScope($projectId, $type, $id);
             } catch (InvalidArgumentException) {
-                throw new InvalidArgumentException('Unknown or invalid attachment: '.$item);
+                $unknown[] = $item;
+                continue;
             }
             $desired[$type.':'.$scope] = ['scope_type' => $type, 'scope_id' => $scope];
         }
 
-        return $desired;
+        return [$desired, $unknown];
     }
 
     private function attachmentIdsByName(int $projectId, string $type): array
@@ -175,11 +192,12 @@ final class Porter extends Base
         };
     }
 
-    private function saveImport(int $projectId, array $entry, int $userId): ?string
+    /** Returns the previous revision, 0 for a new doc, or null to retry an unresolved replacement. */
+    private function saveImport(int $projectId, array $entry, int $userId): ?int
     {
         $model = $this->primerDocModel;
 
-        return $model->transaction(function () use ($model, $projectId, $entry, $userId): ?string {
+        return $model->transaction(function () use ($model, $projectId, $entry, $userId): ?int {
             $local = $this->curatedDocs($projectId)->findAll();
             $byId = array_column($local, null, 'id');
             $byTitle = [];
@@ -204,18 +222,19 @@ final class Porter extends Base
                     return null;
                 }
             }
+            $previousRevision = (int) ($current['current_revision'] ?? 0);
             $model->saveCurated(
                 $projectId,
                 $current === null ? null : (int) $current['id'],
                 $entry['fields'] + ['replaces_id' => $replaces],
                 $userId,
-                (int) ($current['current_revision'] ?? 0),
+                $previousRevision,
                 $entry['attachments'],
                 (int) ($entry['from'] ?? $current['valid_from'] ?? ($this->primerClock)()),
                 $entry['until']
             );
 
-            return $current === null ? 'created' : 'updated';
+            return $previousRevision;
         });
     }
 
