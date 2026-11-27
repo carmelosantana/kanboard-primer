@@ -5,6 +5,7 @@ use JsonRPC\Request\RequestParser;
 use JsonRPC\Server;
 use Kanboard\Plugin\Primer\Api\PrimerProcedure;
 use Kanboard\Plugin\Primer\Model\AttachmentModel;
+use Kanboard\Plugin\Primer\Model\Frontmatter;
 use KanboardTests\units\Base;
 
 require_once __DIR__.'/PrimerHarness.php';
@@ -318,6 +319,37 @@ class ProcedureTest extends Base
     {
         $this->expectException(InvalidArgumentException::class);
         $this->call('contextNoteAppend', $params + ['scope_type' => 'project', 'scope_id' => $this->project, 'body' => 'Note']);
+    }
+
+    public function testExportRequiresProjectExportAndReturnsOnlyLiveCuratedCurrentRevisions(): void
+    {
+        $id = $this->doc('A Guide!', body: 'Old');
+        $this->doc('A Guide?', body: 'Another guide');
+        $this->doc('0', body: 'Numeric title');
+        $this->doc('Global', projectId: 0);
+        $this->doc('Foreign', projectId: $this->otherProject);
+        $removed = $this->doc('Removed');
+        $expired = $this->doc('Expired');
+        $model = $this->container['primerDocModel'];
+        $model->remove($removed);
+        $model->invalidate($expired, $this->users['manager'], 'Outdated');
+        $model->save($id, 'Current', [], $this->users['member'], 1);
+        $task = $this->task($this->project);
+        (new AttachmentModel($this->container))->attach($id, 'task', $task, $this->users['manager']);
+        $args = ['project_id' => $this->project];
+        $this->assertDenied('contextExport', $args);
+        $this->loginAs('bot');
+        $this->call('contextNoteAppend', ['scope_type' => 'project', 'scope_id' => $this->project, 'body' => 'Private notes']);
+        $this->loginAs('outsider');
+        $this->assertDenied('contextExport', $args);
+        $this->loginAs('member');
+        $result = $this->call('contextExport', $args);
+        $this->assertSame(['0.md', 'a-guide.md', 'a-guide-2.md'], array_column($result['files'], 'path'));
+        $first = Frontmatter::parse($result['files'][1]['content']);
+        $this->assertSame($id, $first['frontmatter']['primer_id']);
+        $this->assertSame(2, $first['frontmatter']['revision']);
+        $this->assertSame(['project', 'task:'.$task], $first['frontmatter']['attach']);
+        $this->assertSame('Current', $first['body']);
     }
 
     public function testProcedureClassExposesOnlyTheFrozenMethods(): void

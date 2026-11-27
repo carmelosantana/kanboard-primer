@@ -2,7 +2,6 @@
 
 namespace Kanboard\Plugin\Primer\Model;
 
-use BadFunctionCallException;
 use DateMalformedStringException;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -101,7 +100,7 @@ final class PrimerApiModel extends Base
             'title' => $doc['title'],
             'revision' => (int) $revision['number'],
             'hash' => $revision['hash'],
-            'frontmatter' => $this->frontmatter($doc, $attachments->liveAt($docId, ($this->primerClock)())),
+            'frontmatter' => (new Porter($this->container))->frontmatter($doc, $attachments->liveAt($docId, ($this->primerClock)())),
             'body' => $doc['kind'] === 'notes'
                 ? NoteModel::UNVERIFIED_HEADER."\n\n".$revision['body']
                 : $revision['body'],
@@ -159,10 +158,18 @@ final class PrimerApiModel extends Base
         );
     }
 
-    public function unavailable(): never
+    public function contextExport(mixed $projectId): array
     {
-        $this->requireUser();
-        throw new BadFunctionCallException('Unable to find the procedure');
+        $userId = $this->requireUser();
+        $projectId = $this->integer($projectId, 'project_id');
+        if ($projectId === 0) {
+            throw new InvalidArgumentException('project_id is required.');
+        }
+        if (!(new Access($this->container))->can($userId, $projectId, 'export')) {
+            throw new AccessDeniedException();
+        }
+
+        return (new Porter($this->container))->export($projectId);
     }
 
     private function requireUser(): int
@@ -239,43 +246,5 @@ final class PrimerApiModel extends Base
 
         $table = $this->db->table('primer_docs')->eq('is_removed', 0);
         return ($projectId === null ? $table->isNull('project_id') : $table->eq('project_id', $projectId))->findAll();
-    }
-
-    private function frontmatter(array $doc, array $attachments): array
-    {
-        $attach = [];
-        foreach ($attachments as $attachment) {
-            $type = $attachment['scope_type'];
-            $id = $attachment['scope_id'];
-            if ($type === 'global' || $type === 'project') {
-                $attach[] = $type;
-                continue;
-            }
-            $item = match ($type) {
-                'swimlane' => $this->swimlaneModel->getById($id)['name'] ?? null,
-                'column' => $this->columnModel->getById($id)['title'] ?? null,
-                'category' => $this->categoryModel->getById($id)['name'] ?? null,
-                'task', 'tag' => $id,
-            };
-            if ($item !== null) {
-                $attach[] = $type.':'.$item;
-            }
-        }
-
-        $replacement = isset($doc['replaces_id'])
-            ? $this->db->table('primer_docs')->eq('id', $doc['replaces_id'])->findOneColumn('title')
-            : null;
-
-        return [
-            'primer_id' => (int) $doc['id'],
-            'revision' => (int) $doc['revision']['number'],
-            'title' => $doc['title'],
-            'description' => $doc['description'],
-            'tier' => $doc['tier'],
-            'attach' => $attach,
-            'replaces' => is_string($replacement) ? '[['.$replacement.']]' : null,
-            'valid_from' => (int) $doc['valid_from'],
-            'valid_until' => isset($doc['valid_until']) ? (int) $doc['valid_until'] : null,
-        ];
     }
 }

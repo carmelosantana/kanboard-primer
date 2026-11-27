@@ -1,0 +1,271 @@
+<?php
+
+namespace Kanboard\Plugin\Primer\Model;
+
+use InvalidArgumentException;
+use Kanboard\Core\Base;
+use PDOException;
+
+final class Porter extends Base
+{
+    public function export(int $projectId): array
+    {
+        $now = ($this->primerClock)();
+        $attachments = new AttachmentModel($this->container);
+        $docs = $this->curatedDocs($projectId)->findAll();
+        usort($docs, static fn (array $a, array $b): int => strcmp($a['title'], $b['title']) ?: $a['id'] <=> $b['id']);
+        $files = [];
+        $paths = [];
+        foreach ($docs as $row) {
+            $id = (int) $row['id'];
+            $doc = $this->primerDocModel->get($id);
+            if ($doc === null || (int) $doc['is_removed'] !== 0 || !$this->primerDocModel->isValidAt($doc, $now)) {
+                continue;
+            }
+            $metadata = $this->frontmatter($doc, $attachments->liveAt($id, $now));
+            if ($metadata['attach'] === []) {
+                continue;
+            }
+            $title = mb_strtolower($doc['title'], 'UTF-8');
+            $slug = trim(preg_replace('/[^\p{L}\p{N}]+/u', '-', $title), '-');
+            $slug = $slug === '' ? 'doc' : $slug;
+            $path = $slug.'.md';
+            for ($suffix = 2; isset($paths[$path]); $suffix++) {
+                $path = $slug.'-'.$suffix.'.md';
+            }
+            $paths[$path] = true;
+            $files[] = ['path' => $path, 'content' => Frontmatter::write($metadata, $doc['revision']['body'])];
+        }
+
+        return ['files' => $files];
+    }
+
+    public static function concatenate(array $files): string
+    {
+        return implode("\n\n", array_map(static fn (array $file): string =>
+            '<!-- file: '.$file['path']." -->\n".$file['content'], $files));
+    }
+
+    public function import(int $projectId, array $files, int $userId): array
+    {
+        $result = ['created' => 0, 'updated' => 0, 'skipped' => 0, 'errors' => [], 'warnings' => []];
+        $pending = [];
+        foreach ($files as $index => $file) {
+            try {
+                if (isset($file['error'])) {
+                    throw new InvalidArgumentException($file['error']);
+                }
+                $document = Frontmatter::parse($file['content']);
+                $patterns = SecretLint::scan($document['body']);
+                if ($patterns !== []) {
+                    $result['warnings'][] = ['path' => $file['path'], 'patterns' => $patterns];
+                }
+                $pending[$index] = $this->prepareImport($projectId, $document);
+            } catch (InvalidArgumentException $error) {
+                $result['errors'][$index] = ['path' => $file['path'], 'reason' => $error->getMessage()];
+            }
+        }
+
+        // A file may refer to a replacement target later in the upload.
+        do {
+            $before = count($pending);
+            foreach ($pending as $index => $entry) {
+                try {
+                    $outcome = $this->saveImport($projectId, $entry, $userId);
+                    if ($outcome === null) {
+                        continue;
+                    }
+                    $result[$outcome]++;
+                } catch (InvalidArgumentException $error) {
+                    $result['errors'][$index] = ['path' => $files[$index]['path'], 'reason' => $error->getMessage()];
+                } catch (PDOException | RevisionConflict $error) {
+                    $result['errors'][$index] = ['path' => $files[$index]['path'], 'reason' => get_class($error)];
+                }
+                unset($pending[$index]);
+            }
+        } while ($pending !== [] && count($pending) < $before);
+
+        foreach ($pending as $index => $entry) {
+            $result['errors'][$index] = [
+                'path' => $files[$index]['path'],
+                'reason' => 'Replacement target could not be resolved: '.$entry['replacement'],
+            ];
+        }
+        ksort($result['errors']);
+        $result['errors'] = array_values($result['errors']);
+        $result['skipped'] = count($result['errors']);
+
+        return $result;
+    }
+
+    private function prepareImport(int $projectId, array $document): array
+    {
+        $metadata = $document['frontmatter'] + [
+            'primer_id' => null, 'title' => '', 'description' => '', 'tier' => 'optional',
+            'attach' => [], 'replaces' => null, 'valid_from' => null, 'valid_until' => null,
+        ];
+        foreach (['title', 'description', 'tier'] as $key) {
+            if (!is_string($metadata[$key])) {
+                throw new InvalidArgumentException($key.' must be a string.');
+            }
+        }
+        foreach (['primer_id', 'valid_from', 'valid_until'] as $key) {
+            if ($metadata[$key] !== null && !is_int($metadata[$key])) {
+                throw new InvalidArgumentException($key.' must be an integer.');
+            }
+        }
+
+        $replacement = null;
+        if ($metadata['replaces'] !== null) {
+            if (!is_string($metadata['replaces']) || !preg_match('/\A\[\[(.+)\]\]\z/s', $metadata['replaces'], $matches)) {
+                throw new InvalidArgumentException('replaces must be a quoted [[Title]].');
+            }
+            $replacement = $matches[1];
+        }
+
+        if (!is_array($metadata['attach']) || $metadata['attach'] === []) {
+            throw new InvalidArgumentException('A doc must have at least one attachment.');
+        }
+
+        return [
+            'id' => $metadata['primer_id'],
+            'fields' => array_intersect_key($metadata, array_flip(['title', 'description', 'tier'])) + ['body' => $document['body']],
+            'attachments' => $this->resolveAttachments($projectId, $metadata['attach']),
+            'replacement' => $replacement,
+            'from' => $metadata['valid_from'],
+            'until' => $metadata['valid_until'],
+        ];
+    }
+
+    private function resolveAttachments(int $projectId, array $items): array
+    {
+        $byName = [];
+        $desired = [];
+        $model = new AttachmentModel($this->container);
+        foreach ($items as $item) {
+            if (!is_string($item)) {
+                throw new InvalidArgumentException('Attachment items must be strings.');
+            }
+            [$type, $name] = array_pad(explode(':', $item, 2), 2, null);
+            $id = match ($type) {
+                'project' => $name === null ? $projectId : null,
+                'task' => $name,
+                'swimlane', 'column', 'category', 'tag' => $name === null ? null :
+                    ($byName[$type] ??= $this->attachmentIdsByName($projectId, $type))[$name] ?? null,
+                default => null,
+            };
+            try {
+                $scope = $model->validateScope($projectId, $type, $id);
+            } catch (InvalidArgumentException) {
+                throw new InvalidArgumentException('Unknown or invalid attachment: '.$item);
+            }
+            $desired[$type.':'.$scope] = ['scope_type' => $type, 'scope_id' => $scope];
+        }
+
+        return $desired;
+    }
+
+    private function attachmentIdsByName(int $projectId, string $type): array
+    {
+        return match ($type) {
+            'swimlane' => array_column($this->swimlaneModel->getAll($projectId), 'id', 'name'),
+            'column' => array_column($this->columnModel->getAll($projectId), 'id', 'title'),
+            'category' => array_column($this->categoryModel->getAll($projectId), 'id', 'name'),
+            'tag' => array_combine($names = array_values($this->tagModel->getAssignableList($projectId)), $names),
+        };
+    }
+
+    private function saveImport(int $projectId, array $entry, int $userId): ?string
+    {
+        $model = $this->primerDocModel;
+
+        return $model->transaction(function () use ($model, $projectId, $entry, $userId): ?string {
+            $local = $this->curatedDocs($projectId)->findAll();
+            $byId = array_column($local, null, 'id');
+            $byTitle = [];
+            foreach ($local as $doc) {
+                $byTitle[$this->foldTitle($doc['title'])] = $doc;
+            }
+            $current = $byId[$entry['id']] ?? $byTitle[$this->foldTitle($entry['fields']['title'])] ?? null;
+
+            $replaces = null;
+            if ($entry['replacement'] !== null) {
+                $title = $this->foldTitle($entry['replacement']);
+                $replaces = $byTitle[$title]['id'] ?? null;
+                if ($replaces === null) {
+                    foreach ($this->curatedDocs(null)->findAll() as $global) {
+                        if ($this->foldTitle($global['title']) === $title) {
+                            $replaces = $global['id'];
+                            break;
+                        }
+                    }
+                }
+                if ($replaces === null) {
+                    return null;
+                }
+            }
+            $model->saveCurated(
+                $projectId,
+                $current === null ? null : (int) $current['id'],
+                $entry['fields'] + ['replaces_id' => $replaces],
+                $userId,
+                (int) ($current['current_revision'] ?? 0),
+                $entry['attachments'],
+                (int) ($entry['from'] ?? $current['valid_from'] ?? ($this->primerClock)()),
+                $entry['until']
+            );
+
+            return $current === null ? 'created' : 'updated';
+        });
+    }
+
+    private function foldTitle(string $title): string
+    {
+        return mb_convert_case(trim($title), MB_CASE_FOLD, 'UTF-8');
+    }
+
+    private function curatedDocs(?int $projectId): \PicoDb\Table
+    {
+        $table = $this->db->table('primer_docs')->eq('is_removed', 0)->eq('kind', 'curated');
+
+        return $projectId === null ? $table->isNull('project_id') : $table->eq('project_id', $projectId);
+    }
+
+    public function frontmatter(array $doc, array $attachments): array
+    {
+        $attach = [];
+        foreach ($attachments as $attachment) {
+            $type = $attachment['scope_type'];
+            $id = $attachment['scope_id'];
+            if ($type === 'global' || $type === 'project') {
+                $attach[] = $type;
+                continue;
+            }
+            $item = match ($type) {
+                'swimlane' => $this->swimlaneModel->getById($id)['name'] ?? null,
+                'column' => $this->columnModel->getById($id)['title'] ?? null,
+                'category' => $this->categoryModel->getById($id)['name'] ?? null,
+                'task', 'tag' => $id,
+            };
+            if ($item !== null) {
+                $attach[] = $type.':'.$item;
+            }
+        }
+
+        $replacement = isset($doc['replaces_id'])
+            ? $this->db->table('primer_docs')->eq('id', $doc['replaces_id'])->findOneColumn('title')
+            : null;
+
+        return [
+            'primer_id' => (int) $doc['id'],
+            'revision' => (int) $doc['revision']['number'],
+            'title' => $doc['title'],
+            'description' => $doc['description'],
+            'tier' => $doc['tier'],
+            'attach' => $attach,
+            'replaces' => is_string($replacement) ? '[['.$replacement.']]' : null,
+            'valid_from' => (int) $doc['valid_from'],
+            'valid_until' => isset($doc['valid_until']) ? (int) $doc['valid_until'] : null,
+        ];
+    }
+}

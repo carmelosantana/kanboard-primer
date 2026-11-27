@@ -33,6 +33,10 @@ class Plugin extends Base
             $this->route->addRoute($path, 'ContextController', $action, 'Primer');
         }
 
+        foreach (['export', 'import'] as $action) {
+            $this->route->addRoute('primer/project/:project_id/'.$action, 'PortController', $action, 'Primer');
+        }
+
         $notes = 'primer/project/:project_id/notes/:scope_type/:scope_id';
         foreach (['panel' => $notes, 'promote' => $notes.'/promote', 'remove' => $notes.'/remove'] as $action => $path) {
             $this->route->addRoute($path, 'NoteController', $action, 'Primer');
@@ -56,6 +60,18 @@ class Plugin extends Base
                 'showIcon' => $hook !== 'template:project:sidebar',
             ]);
         }
+
+        $this->helper->hook->attachCallable('template:project:sidebar', 'Primer:context/import',
+            function (array $project) use ($access): array {
+                $userId = (int) $this->userSession->getId();
+                $projectId = (int) $project['id'];
+
+                return [
+                    'showPortLinks' => true,
+                    'canExport' => $access->can($userId, $projectId, 'export'),
+                    'canImport' => $access->can($userId, $projectId, 'import'),
+                ];
+            });
 
         $notesMenu = function (int $projectId, string $type, int $id) use ($access): array {
             return ['menuScope' => $access->can((int) $this->userSession->getId(), $projectId, 'read')

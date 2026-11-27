@@ -36,8 +36,8 @@ final class PrimerProcedure
         return $this->model->appendNote($scope_type, $scope_id, $body, $expected_revision);
     }
 
-    public function contextExport($project_id): never
+    public function contextExport($project_id): array
     {
-        $this->model->unavailable();
+        return $this->model->contextExport($project_id);
     }
 }
