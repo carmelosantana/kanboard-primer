@@ -34,6 +34,12 @@ class SchemaTest extends Base
             ->execute([$this->docId, 'project', (string) $this->project, $user, $now]);
     }
 
+    protected function tearDown(): void
+    {
+        unset($this->pdo);
+        parent::tearDown();
+    }
+
     public function testDuplicateRevisionNumberThrows(): void
     {
         $this->expectException(PDOException::class);

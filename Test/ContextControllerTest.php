@@ -140,7 +140,7 @@ final class ContextControllerTest extends Base
             'valid_until' => gmdate('Y-m-d\TH:i:s', self::NOW + 60),
         ] + $this->form());
         $this->assertSame(302, $status);
-        $id = (int) $this->container['db']->getLastId();
+        $id = (int) $this->container['db']->table('primer_docs')->desc('id')->findOneColumn('id');
         $doc = $this->container['primerDocModel']->get($id);
         $this->assertSame('Updated', $doc['title']);
         $this->assertSame($global, (int) $doc['replaces_id']);
