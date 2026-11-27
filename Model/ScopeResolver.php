@@ -2,6 +2,7 @@
 
 namespace Kanboard\Plugin\Primer\Model;
 
+use InvalidArgumentException;
 use Kanboard\Core\Base;
 use PDO;
 
@@ -14,8 +15,11 @@ class ScopeResolver extends Base
      * Replaced entries contain the suppressed doc with its revision and layer,
      * and the replacing doc's metadata under "by".
      */
-    public function resolve(array $scope, int $asOf): array
+    public function resolve(array $scope, ?int $asOf = null): array
     {
+        if (!isset($scope['task_id']) && !isset($scope['project_id'])) {
+            throw new InvalidArgumentException('scope needs task_id or project_id');
+        }
         $result = ['docs' => [], 'notes' => [], 'replaced' => []];
         $task = [];
         if (isset($scope['task_id'])) {
@@ -42,24 +46,27 @@ class ScopeResolver extends Base
             ];
         }
 
-        $statement = $this->db->getConnection()->prepare('SELECT * FROM primer_docs
-            WHERE is_removed = 0 AND (project_id IS NULL OR project_id = ?)');
-        $statement->execute([$scope['project_id']]);
+        $removal = $asOf === null ? 'is_removed = 0' : '(removed_at IS NULL OR removed_at > ?)';
+        $params = $asOf === null ? [$scope['project_id']] : [$scope['project_id'], $asOf];
+        $at = $asOf ?? ($this->primerClock)();
+        $statement = $this->db->getConnection()->prepare("SELECT * FROM primer_docs
+            WHERE (project_id IS NULL OR project_id = ?) AND $removal");
+        $statement->execute($params);
 
         $docs = $this->primerDocModel;
         $attachments = new AttachmentModel($this->container);
         $entries = [];
         foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $doc) {
-            if (!$docs->isValidAt($doc, $asOf)) {
+            if (!$docs->isValidAt($doc, $at)) {
                 continue;
             }
 
-            $layer = $this->mostSpecificLayer($attachments->liveAt((int) $doc['id'], $asOf), $targets);
+            $layer = $this->mostSpecificLayer($attachments->liveAt((int) $doc['id'], $at), $targets);
             if ($layer === null) {
                 continue;
             }
 
-            $revision = $docs->revisionAt((int) $doc['id'], $asOf);
+            $revision = $docs->revisionAt((int) $doc['id'], $at);
             if ($revision !== null) {
                 $entries[$doc['id']] = ['doc' => $doc, 'revision' => $revision, 'layer' => $layer];
             }

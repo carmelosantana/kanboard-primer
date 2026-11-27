@@ -25,6 +25,7 @@ function version_1($pdo): void
         created_at BIGINT NOT NULL,
         updated_at BIGINT NOT NULL,
         is_removed TINYINT NOT NULL DEFAULT 0,
+        removed_at INT NULL,
         INDEX primer_docs_project_idx (project_id),
         FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
     ) ENGINE=InnoDB CHARSET=utf8mb4');

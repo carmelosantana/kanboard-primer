@@ -106,7 +106,7 @@ class ScopeResolverTest extends Base
         $future = $this->createDoc('Future validity', $this->project);
         $unrevised = $this->createDoc('Future revision', $this->project);
         $note = $this->createDoc('Agent notes', $this->project);
-        $this->updateDoc($removed, 'is_removed', 1);
+        $this->docs->remove($removed);
         $this->updateDoc($future, 'valid_from', self::NOW + 10);
         $this->updateDoc($note, 'kind', 'notes');
         $statement = $this->container['db']->getConnection()
@@ -119,6 +119,43 @@ class ScopeResolverTest extends Base
         $current = $this->resolve();
         $this->assertSame([], $current['docs']);
         $this->assertSame([[$note, 'project']], $this->placements(['docs' => $current['notes']]));
+    }
+
+    public function testRemovalIsReplayedForCuratedDocsAndNotes(): void
+    {
+        $this->now = 100;
+        $doc = $this->createDoc('Handbook', $this->project);
+        $note = $this->createDoc('Agent notes', $this->project);
+        $this->updateDoc($note, 'kind', 'notes');
+        $this->now = 200;
+        $this->docs->remove($doc);
+        $this->docs->remove($note);
+        $this->now = 250;
+
+        $past = $this->resolve(asOf: 150);
+        $this->assertSame([[$doc, 'project']], $this->placements($past));
+        $this->assertSame([[$note, 'project']], $this->placements(['docs' => $past['notes']]));
+        foreach ([200, 250, null] as $asOf) {
+            $resolved = $this->resolve(asOf: $asOf);
+            $this->assertSame([], $resolved['docs']);
+            $this->assertSame([], $resolved['notes']);
+        }
+    }
+
+    public function testCurrentRemovalUsesFlagWhileReplayUsesTimestamp(): void
+    {
+        $doc = $this->createDoc('Removed without a timestamp', $this->project);
+        $this->updateDoc($doc, 'is_removed', 1);
+
+        $this->assertSame([], $this->resolve()['docs']);
+        $this->assertSame([[$doc, 'project']], $this->placements($this->resolve(asOf: $this->now)));
+    }
+
+    public function testScopeNeedsTaskOrProject(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('scope needs task_id or project_id');
+        $this->resolve(['swimlane_id' => $this->swimlanes['Design']]);
     }
 
     public function testOnlyInScopeReplacementSuppressesItsTarget(): void
@@ -173,7 +210,7 @@ class ScopeResolverTest extends Base
     private function resolve(?array $scope = null, ?int $asOf = null): array
     {
         return (new ScopeResolver($this->container))->resolve(
-            $scope ?? ['project_id' => $this->project], $asOf ?? $this->now
+            $scope ?? ['project_id' => $this->project], $asOf
         );
     }
 

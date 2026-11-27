@@ -24,7 +24,8 @@ function version_1($pdo): void
         creator_id INTEGER NOT NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
-        is_removed INTEGER NOT NULL DEFAULT 0
+        is_removed INTEGER NOT NULL DEFAULT 0,
+        removed_at INTEGER NULL
     )');
     $pdo->exec('CREATE INDEX IF NOT EXISTS primer_docs_project_idx ON primer_docs(project_id)');
 

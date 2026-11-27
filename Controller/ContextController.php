@@ -57,11 +57,34 @@ class ContextController extends BaseController
 
     public function edit(): void
     {
-        $doc = $this->primerDocModel->get($this->request->getIntegerParam('doc_id'));
-        if ($doc === null || $doc['project_id'] === null || $doc['kind'] !== 'curated' || (int) $doc['is_removed'] !== 0) {
+        $doc = $this->projectDoc('curate');
+        $this->editor((int) $doc['project_id'], $doc);
+    }
+
+    public function history(): void
+    {
+        $this->renderHistory($this->projectDoc('read'));
+    }
+
+    public function invalidate(): void
+    {
+        if (!$this->request->isPost()) {
             throw new AccessForbiddenException();
         }
-        $this->editor((int) $doc['project_id'], $doc);
+        $doc = $this->projectDoc('curate');
+        $this->checkCSRFForm();
+
+        $reason = $this->request->getRawValue('reason');
+        try {
+            $this->primerDocModel->invalidate((int) $doc['id'], (int) $this->userSession->getId(), is_string($reason) ? $reason : '');
+        } catch (InvalidArgumentException) {
+            $this->renderHistory($doc, t('An invalidation reason is required.'), 400);
+            return;
+        }
+
+        $this->response->withStatusCode(302)->redirect($this->helper->url->to('ContextController', 'history', [
+            'plugin' => 'Primer', 'doc_id' => $doc['id'],
+        ]));
     }
 
     public function titles(): void
@@ -90,6 +113,41 @@ class ContextController extends BaseController
         $this->response->withHeader('Cache-Control', 'no-store')
             ->withHeader('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:")
             ->html($html);
+    }
+
+    private function projectDoc(string $action): array
+    {
+        $doc = $this->primerDocModel->get($this->request->getIntegerParam('doc_id'));
+        if ($doc === null || $doc['project_id'] === null || $doc['kind'] !== 'curated' || (int) $doc['is_removed'] !== 0) {
+            throw new AccessForbiddenException();
+        }
+        $this->requireAccess((int) $doc['project_id'], $action);
+
+        return $doc;
+    }
+
+    private function renderHistory(array $doc, string $error = '', int $status = 200): void
+    {
+        $projectId = (int) $doc['project_id'];
+        $docId = (int) $doc['id'];
+        $revisions = $this->primerDocModel->history($docId);
+        $numbers = array_map('intval', array_column($revisions, 'number'));
+        $from = $this->request->getIntegerParam('from');
+        $to = $this->request->getIntegerParam('to');
+        $from = in_array($from, $numbers, true) ? $from : ($numbers[1] ?? $numbers[0]);
+        $to = in_array($to, $numbers, true) ? $to : $numbers[0];
+
+        $this->renderProject('history', $projectId, [
+            'title' => t('Revision history'),
+            'doc' => $doc,
+            'canCurate' => $this->can($projectId, 'curate'),
+            'revisions' => $revisions,
+            'comparison' => [
+                'from' => $this->primerDocModel->get($docId, $from)['revision'],
+                'to' => $this->primerDocModel->get($docId, $to)['revision'],
+            ],
+            'invalidationError' => $error,
+        ], $status);
     }
 
     private function editor(int $projectId, ?array $doc): void
@@ -174,7 +232,7 @@ class ContextController extends BaseController
             }
         }
 
-        $this->renderProject('edit', $projectId, [
+        $editor = [
             'title' => $docId === null ? t('New doc') : t('Edit doc'),
             'docId' => $docId,
             'values' => $values,
@@ -183,6 +241,16 @@ class ContextController extends BaseController
             'error' => $error,
             'warnings' => $warnings,
             'previewToken' => $this->token->getReusableCSRFToken(),
+        ];
+        if ($doc === null) {
+            $this->renderProject('edit', $projectId, $editor, $status);
+            return;
+        }
+        $this->renderProject('history', $projectId, [
+            'title' => $editor['title'],
+            'doc' => $doc,
+            'canCurate' => true,
+            'editor' => $editor,
         ], $status);
     }
 

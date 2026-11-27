@@ -195,6 +195,39 @@ class DocModelTest extends Base
         $this->docs->invalidate($docId, $this->users['member'], '  ');
     }
 
+    public function testInvalidationPreservesEarlierExpiryAndFirstReason(): void
+    {
+        $docId = $this->createDoc($this->project, 'Handbook');
+        $this->docs->saveCurated($this->project, $docId, ['title' => 'Handbook', 'body' => 'Draft'],
+            $this->users['member'], 1, null, self::NOW, self::NOW + 10);
+        $this->now += 20;
+        $this->docs->invalidate($docId, $this->users['manager'], 'Superseded');
+        $first = $this->docs->get($docId);
+        $this->assertSame(self::NOW + 10, (int) $first['valid_until']);
+
+        $this->now += 20;
+        $this->docs->invalidate($docId, $this->users['member'], 'Repeated');
+        $this->assertSame($first, $this->docs->get($docId));
+    }
+
+    public function testRemovalKeepsRevisionsAndTheFirstRemovalTimestamp(): void
+    {
+        $id = $this->createDoc($this->project, 'Handbook', ['body' => 'First draft']);
+        $first = $this->docs->get($id)['revision'];
+        $this->docs->save($id, 'Second draft', [], $this->users['member'], 1);
+        $this->now += 100;
+
+        $this->assertTrue($this->docs->remove($id));
+        $this->now++;
+        $this->assertFalse($this->docs->remove($id));
+        $this->assertFalse($this->docs->remove(-1));
+        $removed = $this->docs->get($id);
+        $this->assertSame(1, (int) $removed['is_removed']);
+        $this->assertSame(self::NOW + 100, (int) $removed['removed_at']);
+        $this->assertSame('Second draft', $removed['revision']['body']);
+        $this->assertSame($first, $this->docs->get($id, 1)['revision']);
+    }
+
     public function testSearchMatchesOnlyCurrentRevisionBodiesInTheRequestedNamespace(): void
     {
         $global = $this->createDoc(null, 'Global guide', ['body' => 'Zirconium procedures']);

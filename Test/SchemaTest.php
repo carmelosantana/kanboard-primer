@@ -63,6 +63,13 @@ class SchemaTest extends Base
         }
     }
 
+    public function testDocRemovalTimestampDefaultsToNullAndStoresAnInteger(): void
+    {
+        $this->assertNull($this->pdo->query('SELECT removed_at FROM primer_docs')->fetchColumn());
+        $this->pdo->prepare('UPDATE primer_docs SET removed_at = ? WHERE id = ?')->execute([200, $this->docId]);
+        $this->assertSame(200, (int) $this->pdo->query('SELECT removed_at FROM primer_docs')->fetchColumn());
+    }
+
     public function testFullTextSearchFindsRevisionBody(): void
     {
         $this->assertSame([$this->docId], $this->matchingDocs('zirconium'));

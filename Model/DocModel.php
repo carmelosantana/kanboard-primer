@@ -182,14 +182,31 @@ class DocModel extends Base
         return $row === false ? null : $row;
     }
 
+    public function history(int $docId): array
+    {
+        return $this->query('SELECT r.number, r.creator_id, r.created_at, r.hash, u.username
+            FROM primer_revisions r LEFT JOIN users u ON u.id = r.creator_id
+            WHERE r.doc_id = ? ORDER BY r.number DESC', [$docId])->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function remove(int $docId): bool
+    {
+        $now = ($this->primerClock)();
+
+        return $this->query('UPDATE primer_docs SET is_removed = 1, removed_at = ?, updated_at = ?
+            WHERE id = ? AND is_removed = 0', [$now, $now, $docId])->rowCount() === 1;
+    }
+
     public function invalidate(int $docId, int $userId, string $reason): void
     {
         if (trim($reason) === '') {
             throw new InvalidArgumentException('An invalidation reason is required.');
         }
         $now = ($this->primerClock)();
-        $this->query('UPDATE primer_docs SET valid_until = ?, invalidated_by = ?, invalidated_reason = ?,
-            updated_at = ? WHERE id = ?', [$now, $userId, $reason, $now, $docId]);
+        $this->query('UPDATE primer_docs
+            SET valid_until = CASE WHEN valid_until IS NULL OR valid_until > ? THEN ? ELSE valid_until END,
+                invalidated_by = ?, invalidated_reason = ?, updated_at = ?
+            WHERE id = ? AND invalidated_by IS NULL', [$now, $now, $userId, $reason, $now, $docId]);
     }
 
     public function isValidAt(array $doc, int $asOf): bool

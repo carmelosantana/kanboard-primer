@@ -24,6 +24,8 @@ class Plugin extends Base
         foreach ([
             'index' => 'primer/project/:project_id',
             'edit' => 'primer/doc/:doc_id/edit',
+            'history' => 'primer/doc/:doc_id/history',
+            'invalidate' => 'primer/doc/:doc_id/invalidate',
             'create' => 'primer/project/:project_id/new',
             'preview' => 'primer/preview',
             'titles' => 'primer/project/:project_id/titles',

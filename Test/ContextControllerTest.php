@@ -68,6 +68,68 @@ final class ContextControllerTest extends Base
         $this->assertStringNotContainsString('Guide <draft>', $html);
     }
 
+    public function testHistoryListsRevisionsAndLoadsTheRequestedComparison(): void
+    {
+        $id = $this->doc('Handbook', $this->project);
+        $model = $this->container['primerDocModel'];
+        $this->container['primerClock'] = $this->container->protect(static fn (): int => self::NOW + 60);
+        $model->save($id, 'Middle draft', [], $this->users['member'], 1);
+        $body = '</textarea><b>Final draft</b>';
+        $model->save($id, $body, [], $this->users['manager'], 2);
+        $path = "primer/doc/$id/history";
+
+        [$status, $html] = $this->visit('viewer', $path.'?from=1&to=3');
+        $this->assertSame(200, $status);
+        $this->assertMatchesRegularExpression('~<td>r2</td>\s*<td>member</td>\s*<td>'
+            .preg_quote(gmdate('Y-m-d H:i:s', self::NOW + 60).' UTC', '~').'</td>\s*<td><code>'
+            .substr(hash('sha256', 'Middle draft'), 0, 8).'</code></td>~', $html);
+        $this->assertStringContainsString('<td>r1</td>', $html);
+        $this->assertStringContainsString('<td>r3</td>', $html);
+        $this->assertStringContainsString('Assets/js/diff.js', $html);
+        $this->assertStringContainsString(htmlspecialchars($body), $html);
+        $this->assertStringNotContainsString($body, $html);
+        $this->assertStringNotContainsString('Middle draft', $html);
+        $this->assertStringNotContainsString('name="reason"', $html);
+        $this->assertForbidden('outsider', $path.'?project_id='.$this->otherProject);
+    }
+
+    public function testInvalidationRequiresPostCurateCsrfAndReason(): void
+    {
+        $id = $this->doc('Handbook', $this->project);
+        $path = "primer/doc/$id/invalidate";
+        $post = ['reason' => 'Superseded by <Guide>'] + $this->form();
+        $this->assertForbidden('member', $path);
+        $this->assertForbidden('member', $path, ['reason' => 'Superseded']);
+        $this->assertForbidden('viewer', $path, $post);
+        $this->assertForbidden('outsider', $path.'?project_id='.$this->otherProject, $post);
+        $before = $this->container['primerDocModel']->get($id);
+
+        foreach ([[], ['reason' => '  '], ['reason' => ['invalid']]] as $fields) {
+            [$status, $html] = $this->visit('member', $path, $fields + $this->form());
+            $this->assertSame(400, $status);
+            $this->assertStringContainsString('An invalidation reason is required.', $html);
+            $this->assertSame($before, $this->container['primerDocModel']->get($id));
+        }
+
+        [, $editor] = $this->visit('member', "primer/doc/$id/edit");
+        $this->assertStringContainsString("/primer/doc/$id/history", $editor);
+        $this->assertStringContainsString('action="/'.$path.'"', $editor);
+        $this->assertStringContainsString('name="reason"', $editor);
+        [$status] = $this->visit('member', $path, $post);
+        $this->assertSame(302, $status);
+        $after = $this->container['primerDocModel']->get($id);
+        $this->assertSame(self::NOW, (int) $after['valid_until']);
+        $this->assertSame($this->users['member'], (int) $after['invalidated_by']);
+        $this->assertSame($post['reason'], $after['invalidated_reason']);
+        $this->assertSame($before['revision'], $after['revision']);
+
+        foreach (['member' => "primer/doc/$id/edit", 'viewer' => "primer/doc/$id/history"] as $user => $page) {
+            [, $html] = $this->visit($user, $page);
+            $this->assertStringContainsString('Superseded by &lt;Guide&gt;', $html);
+            $this->assertStringNotContainsString($post['reason'], $html);
+        }
+    }
+
     public function testMemberCreatesAndEditsWithoutChangingAttachments(): void
     {
         $global = $this->doc('Suite Guide', null);
