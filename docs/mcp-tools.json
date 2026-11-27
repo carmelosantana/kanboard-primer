@@ -50,12 +50,12 @@
         },
         {
             "name": "context_write",
-            "description": "Append an entry to your own Primer notes for a project, swimlane, or task. The note_append action accepts up to 64 KiB (65,536 bytes) per entry body and 1 MiB (1,048,576 bytes) per notes document, including headings and separators.",
+            "description": "Append an entry to your own Primer notes for a project, swimlane, or task.",
             "annotations": {},
             "actions": [
                 {
                     "name": "note_append",
-                    "description": "Append up to 64 KiB (65,536 bytes) of entry text. The resulting notes document may be at most 1 MiB (1,048,576 bytes), including headings and separators.",
+                    "description": "Append up to 64 KiB (65,536 bytes) of entry text. Limits are 1 MiB and 200 revisions per notes document and 64 MiB of stored revision bodies per user per project, including Primer's formatting. Exceeding any size, revision count, or storage quota limit returns -32602 with the reason in data.",
                     "procedure": "contextNoteAppend",
                     "params": {
                         "required": ["scope_type", "scope_id", "body"],

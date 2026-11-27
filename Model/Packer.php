@@ -171,7 +171,7 @@ final class Packer
         foreach ($resolved['notes'] ?? [] as $entry) {
             $doc = $entry['doc'];
             $doc['title'] = preg_replace('/ \((?:global|project|swimlane|task|tag|column|category) [^\r\n]*\)$/D', '', $doc['title']);
-            $count = preg_match_all('/^### \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|\+00:00) — /m', $entry['revision']['body']);
+            $count = preg_match_all('/^'.NoteModel::ENTRY_HEADING.'/m', $entry['revision']['body']);
             $doc['description'] = "$count entries";
             $doc['tier'] = 'optional';
             $rows[] = $this->docRow($doc, $entry['revision'], $entry['layer']);

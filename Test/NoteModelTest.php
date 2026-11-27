@@ -104,6 +104,61 @@ class NoteModelTest extends Base
         $this->assertSame(1, $this->container['db']->table('primer_attachments')->count());
     }
 
+    public function testRevisionLimitLeavesTheFullDocAndItsHistoryUnchanged(): void
+    {
+        $notes = new NoteModel($this->container);
+        $docs = $this->container['primerDocModel'];
+        for ($revision = 0; $revision < 200; $revision++) {
+            $result = $notes->append('project', $this->project, 'Entry', $revision, $this->users['bot']);
+        }
+        $id = $result['doc_id'];
+        $this->assertSame(200, $result['revision']);
+        $full = $docs->get($id);
+        $this->now++;
+
+        try {
+            $notes->append('project', $this->project, 'One more entry', 200, $this->users['bot']);
+            $this->fail('An append exceeded the notes revision limit.');
+        } catch (InvalidArgumentException $error) {
+            $this->assertSame('notes are full; ask a member to promote or remove them', $error->getMessage());
+        }
+
+        $this->assertSame($full, $docs->get($id));
+        $this->assertCount(200, $docs->history($id));
+        $this->assertSame(1, $this->container['db']->table('primer_attachments')->count());
+    }
+
+    public function testProjectQuotaCountsAllStoredRevisionBytesAndIsIsolatedPerUser(): void
+    {
+        $this->container['primerUserNotesBytes'] = 1024;
+        $notes = new NoteModel($this->container);
+        $docs = $this->container['primerDocModel'];
+        $bot = $this->users['bot'];
+        $body = str_repeat('é', 64);
+        $id = $notes->append('project', $this->project, $body, 0, $bot)['doc_id'];
+        $notes->append('project', $this->project, $body, 1, $bot);
+        $current = $docs->get($id);
+        $storedBytes = strlen($docs->get($id, 1)['revision']['body']) + strlen($current['revision']['body']);
+        $headingBytes = strlen('### '.gmdate('c', self::NOW)." — bot\n\n");
+        $remaining = 1024 - $storedBytes - $headingBytes;
+        $lane = $this->swimlanes['Design'];
+
+        try {
+            $notes->append('swimlane', $lane, str_repeat('x', $remaining + 1), 0, $bot);
+            $this->fail('An append exceeded the project notes quota.');
+        } catch (InvalidArgumentException $error) {
+            $this->assertSame('notes are full; ask a member to promote or remove them', $error->getMessage());
+        }
+
+        $this->assertSame($current, $docs->get($id));
+        $this->assertSame(1, $this->container['db']->table('primer_docs')->count());
+        $this->assertSame(2, $this->container['db']->table('primer_revisions')->count());
+        $this->assertSame(1, $this->container['db']->table('primer_attachments')->count());
+
+        $this->assertSame(1, $notes->append('swimlane', $lane, str_repeat('x', $remaining), 0, $bot)['revision']);
+        $this->assertSame(1, $notes->append('swimlane', $lane, 'Viewer entry', 0, $this->users['viewer'])['revision']);
+    }
+
     public function testNoteAppendAndCuratedSaveUseTheSameDocTransaction(): void
     {
         $docs = new class ($this->container) extends DocModel {
