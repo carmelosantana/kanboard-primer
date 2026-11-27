@@ -17,10 +17,11 @@ final class PrimerApiModel extends Base
         $projectId = $this->integer($projectId, 'project_id');
         $swimlaneId = $this->integer($swimlaneId, 'swimlane_id');
         $taskId = $this->integer($taskId, 'task_id');
+        $requestedProjectId = $projectId;
 
         if ($taskId !== 0) {
             $task = $this->taskFinderModel->getById($taskId);
-            if (empty($task) || ($projectId !== 0 && $projectId !== (int) $task['project_id'])) {
+            if (empty($task)) {
                 throw new AccessDeniedException();
             }
             $projectId = (int) $task['project_id'];
@@ -29,10 +30,18 @@ final class PrimerApiModel extends Base
             throw new InvalidArgumentException('project_id or task_id is required.');
         }
         $this->requireRead($userId, $projectId);
+        if ($requestedProjectId !== 0 && $requestedProjectId !== $projectId) {
+            $this->requireRead($userId, $requestedProjectId);
+            throw new InvalidArgumentException('task does not belong to project');
+        }
 
         $scope = ['project_id' => $projectId];
         if ($taskId !== 0) {
-            $scope['swimlane_id'] = (int) $task['swimlane_id'];
+            $taskSwimlaneId = (int) $task['swimlane_id'];
+            if ($swimlaneId !== 0 && $swimlaneId !== $taskSwimlaneId) {
+                throw new InvalidArgumentException('task is not in swimlane');
+            }
+            $scope['swimlane_id'] = $taskSwimlaneId;
             $scope['task_id'] = $taskId;
         } elseif ($swimlaneId !== 0) {
             $swimlane = $this->swimlaneModel->getById($swimlaneId);
@@ -43,9 +52,12 @@ final class PrimerApiModel extends Base
         }
 
         $budget = $this->integer($budget, 'budget') ?: (int) $this->configModel->get('primer_default_budget', 8000);
-        $replay = $asOf !== '';
         $asOf = $this->timestamp($asOf);
-        $resolved = (new ScopeResolver($this->container))->resolve($scope, $replay ? $asOf : null);
+        $now = ($this->primerClock)();
+        if ($asOf !== null && ($asOf < 0 || $asOf > $now)) {
+            throw new InvalidArgumentException('as_of must be a past time');
+        }
+        $resolved = (new ScopeResolver($this->container))->resolve($scope, $asOf);
 
         // The resolver rereads the task. A concurrent move must not expose docs from its new project.
         if ($taskId !== 0) {
@@ -58,7 +70,7 @@ final class PrimerApiModel extends Base
             }
         }
 
-        return $this->primerPacker->pack($resolved, $budget, $scope, $replay) + ['as_of' => $asOf];
+        return $this->primerPacker->pack($resolved, $budget, $scope, $asOf !== null) + ['as_of' => $asOf ?? $now];
     }
 
     public function doc(mixed $docId, mixed $projectId, mixed $title, mixed $revision): ?array
@@ -74,7 +86,7 @@ final class PrimerApiModel extends Base
             }
             $metadata = $this->db->table('primer_docs')->eq('id', $docId)->eq('is_removed', 0)->findOne();
             if (empty($metadata)) {
-                return null;
+                throw new AccessDeniedException();
             }
             $this->requireRead($userId, isset($metadata['project_id']) ? (int) $metadata['project_id'] : null);
         } else {
@@ -199,13 +211,14 @@ final class PrimerApiModel extends Base
         return $int;
     }
 
-    private function timestamp(mixed $asOf): int
+    private function timestamp(mixed $asOf): ?int
     {
         if ($asOf === '') {
-            return ($this->primerClock)();
+            return null;
         }
-        if (is_int($asOf)) {
-            return $asOf;
+        $unix = is_int($asOf) || is_string($asOf) ? filter_var($asOf, FILTER_VALIDATE_INT) : false;
+        if ($unix !== false) {
+            return $unix === 0 ? null : $unix;
         }
         $message = 'as_of must be an ISO 8601 date or Unix timestamp.';
         if (!is_string($asOf) || !preg_match('/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/D', $asOf)) {

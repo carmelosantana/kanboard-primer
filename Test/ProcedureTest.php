@@ -2,7 +2,9 @@
 
 use JsonRPC\Exception\AccessDeniedException;
 use JsonRPC\Request\RequestParser;
+use JsonRPC\Response\ResponseBuilder;
 use JsonRPC\Server;
+use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\Primer\Api\PrimerProcedure;
 use Kanboard\Plugin\Primer\Model\AttachmentModel;
 use Kanboard\Plugin\Primer\Model\Frontmatter;
@@ -61,6 +63,7 @@ class ProcedureTest extends Base
         $scope = ['project_id' => $this->project, 'swimlane_id' => $this->swimlanes['Design'], 'budget' => 16000];
         $bundle = $this->call('contextGet', $scope + ['as_of' => gmdate('c', self::NOW)]);
         $this->assertSame($bundle, $this->call('contextGet', $scope + ['as_of' => self::NOW]));
+        $this->assertSame($bundle, $this->call('contextGet', $scope + ['as_of' => (string) self::NOW]));
         $this->assertSame(self::NOW, $bundle['as_of']);
         $this->assertSame(16000, $bundle['budget']);
         $this->assertSame('swimlane', $bundle['docs'][0]['layer']);
@@ -89,7 +92,10 @@ class ProcedureTest extends Base
     public static function providerRequests(): array
     {
         return [
-            'live' => [[], false],
+            'omitted' => [[], false],
+            'empty string' => [['as_of' => ''], false],
+            'zero' => [['as_of' => 0], false],
+            'zero string' => [['as_of' => '0'], false],
             'replay' => [['as_of' => self::NOW], true],
         ];
     }
@@ -152,6 +158,47 @@ class ProcedureTest extends Base
     {
         $this->expectException(InvalidArgumentException::class);
         $this->call('contextGet', ['project_id' => $this->project, 'as_of' => $asOf]);
+    }
+
+    public static function outOfRangeDates(): array
+    {
+        return [
+            'negative integer' => [-1],
+            'negative numeric string' => ['-1'],
+            'negative ISO date' => ['1969-12-31T23:59:59Z'],
+            'future integer' => [self::NOW + 1],
+            'future numeric string' => [(string) (self::NOW + 1)],
+            'future ISO date' => [gmdate('c', self::NOW + 1)],
+        ];
+    }
+
+    /** @dataProvider outOfRangeDates */
+    public function testAsOfRejectsTimesOutsideTheReplayRange(mixed $asOf): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('as_of must be a past time');
+        $this->call('contextGet', ['project_id' => $this->project, 'as_of' => $asOf]);
+    }
+
+    public function testTaskMustBelongToTheRequestedReadableProject(): void
+    {
+        $task = $this->task($this->project);
+        $this->container['projectUserRoleModel']->addUser(
+            $this->otherProject, $this->users['viewer'], Role::PROJECT_VIEWER
+        );
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('task does not belong to project');
+        $this->call('contextGet', ['task_id' => $task, 'project_id' => $this->otherProject]);
+    }
+
+    public function testTaskMustBeInTheRequestedSwimlane(): void
+    {
+        $task = $this->task($this->project);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('task is not in swimlane');
+        $this->call('contextGet', ['task_id' => $task, 'swimlane_id' => $this->swimlanes['Design']]);
     }
 
     public function testOverflowIsSerializedWithTheFrozenCodeAndData(): void
@@ -244,10 +291,39 @@ class ProcedureTest extends Base
         $this->assertDenied('contextDocList', ['project_id' => $this->project]);
     }
 
-    public function testApplicationCredentialIsDeniedEvenWithAUserSession(): void
+    public function testMissingAndUnreadableDocIdsReturnTheSameAccessDeniedResponse(): void
     {
-        $this->loginAs('manager');
-        $this->container['api']->setAuthenticationHeader('PRIMER-TEST-AUTH');
+        $docId = $this->doc('Private guide');
+        $this->loginAs('outsider');
+
+        $unreadable = $this->rpcError('contextDocGet', ['doc_id' => $docId]);
+        $this->assertSame(403, $unreadable['code']);
+        $this->assertSame($unreadable, $this->rpcError('contextDocGet', ['doc_id' => $docId + 1]));
+    }
+
+    public static function applicationCredentialSessions(): array
+    {
+        return [
+            'with a user session' => [true],
+            'without a user session' => [false],
+        ];
+    }
+
+    /** @dataProvider applicationCredentialSessions */
+    public function testApplicationCredentialIsDeniedOnEveryProcedure(bool $hasUserSession): void
+    {
+        if ($hasUserSession) {
+            $this->loginAs('manager');
+            $this->container['api']->setAuthenticationHeader('PRIMER-TEST-AUTH');
+        } else {
+            unset($_SESSION['user']);
+            $this->container['api'] = new Server('', [
+                'PHP_AUTH_USER' => 'jsonrpc',
+                'PHP_AUTH_PW' => 'test-token',
+            ], procedureHandler: $this->container['api']->getProcedureHandler());
+            $this->assertSame(0, $this->container['userSession']->getId());
+        }
+        $this->assertSame('jsonrpc', $this->container['api']->getUsername());
         foreach ([
             'contextGet' => ['project_id' => $this->project],
             'contextDocGet' => ['project_id' => $this->project, 'title' => 'Guide'],
@@ -426,12 +502,18 @@ class ProcedureTest extends Base
     private function rpcError(string $method, array $params): array
     {
         $server = $this->container['api'];
-        $response = RequestParser::create()
-            ->withProcedureHandler($server->getProcedureHandler())
-            ->withMiddlewareHandler($server->getMiddlewareHandler())
-            ->withPayload(['jsonrpc' => '2.0', 'id' => 1, 'method' => $method, 'params' => $params])->parse();
+        try {
+            $response = RequestParser::create()
+                ->withProcedureHandler($server->getProcedureHandler())
+                ->withMiddlewareHandler($server->getMiddlewareHandler())
+                ->withPayload(['jsonrpc' => '2.0', 'id' => 1, 'method' => $method, 'params' => $params])->parse();
+        } catch (AccessDeniedException $error) {
+            $response = ResponseBuilder::create()->withId(1)->withException($error)->build();
+        }
 
-        return json_decode($response, true)['error'];
+        $decoded = json_decode($response, true);
+        $this->assertArrayHasKey('error', $decoded);
+        return $decoded['error'];
     }
 
     private function assertDenied(string $method, array $params): void
