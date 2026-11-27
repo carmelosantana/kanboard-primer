@@ -81,7 +81,8 @@ Roles: viewers (agents included) read and append notes, members curate and promo
 - `as_of` replay is exact for revisions, attachments, validity and removal. Titles, positions, `replaces` links and a task's column, category and tags are read as they are now.
 - Export keeps an invalidated doc's end date but not who invalidated it or why. A doc whose only attachments point at names that no longer exist exports with an empty `attach` list and can't be imported.
 - Embeds inside code nested in a list or blockquote, or in indented code blocks, are still expanded.
-- The editor preview uses Broadside's default preset, not the viewer's Harbor preset.
+- Until Broadside registers its `broadsideRenderer` service (planned for Broadside 1.1), previews use Primer's own themed document with system colours rather than Harbor's palette.
+- The notes panel shows the promotion marker's `[[Title]]` with its brackets.
 
 ## Development
 
