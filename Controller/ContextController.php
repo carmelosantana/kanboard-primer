@@ -7,10 +7,10 @@ use DateTimeZone;
 use InvalidArgumentException;
 use Kanboard\Controller\BaseController;
 use Kanboard\Core\Controller\AccessForbiddenException;
-use Kanboard\Plugin\Primer\Helper\EditorPreview;
 use Kanboard\Plugin\Primer\Model\Access;
 use Kanboard\Plugin\Primer\Model\AttachmentModel;
 use Kanboard\Plugin\Primer\Model\DocModel;
+use Kanboard\Plugin\Primer\Model\PreviewRenderer;
 use Kanboard\Plugin\Primer\Model\PrimerApiModel;
 use Kanboard\Plugin\Primer\Model\RevisionConflict;
 use Kanboard\Plugin\Primer\Model\SecretLint;
@@ -108,7 +108,7 @@ class ContextController extends BaseController
             $this->response->html('', 400);
             return;
         }
-        (new EditorPreview($this->container))->show($body, $projectId);
+        (new PreviewRenderer($this->container))->show($body, $projectId);
     }
 
     private function projectDoc(string $action): array

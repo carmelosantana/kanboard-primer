@@ -7,9 +7,9 @@ use DateTimeZone;
 use InvalidArgumentException;
 use Kanboard\Controller\BaseController;
 use Kanboard\Core\Controller\AccessForbiddenException;
-use Kanboard\Plugin\Primer\Helper\EditorPreview;
 use Kanboard\Plugin\Primer\Model\Access;
 use Kanboard\Plugin\Primer\Model\AttachmentModel;
+use Kanboard\Plugin\Primer\Model\PreviewRenderer;
 use Kanboard\Plugin\Primer\Model\PrimerApiModel;
 use Kanboard\Plugin\Primer\Model\RevisionConflict;
 use Kanboard\Plugin\Primer\Model\SecretLint;
@@ -86,7 +86,7 @@ final class AdminController extends BaseController
             return;
         }
 
-        (new EditorPreview($this->container))->show($body);
+        (new PreviewRenderer($this->container))->show($body);
     }
 
     private function editor(?array $doc): void

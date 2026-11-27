@@ -3,6 +3,8 @@
 use Kanboard\Core\Controller\AccessForbiddenException;
 use Kanboard\Core\Http\Request;
 use Kanboard\Core\Http\Response;
+use Kanboard\Core\Plugin\Loader;
+use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\Primer\Controller\ContextController;
 use Kanboard\Plugin\Primer\Model\AttachmentModel;
 use Kanboard\Plugin\Primer\Model\RevisionConflict;
@@ -337,8 +339,12 @@ final class ContextControllerTest extends Base
         $this->assertStringNotContainsString($body, $html);
     }
 
-    public function testPreviewUsesCoreMarkdownOrBroadsideAndRequiresPost(): void
+    public function testPreviewUsesThemedCoreMarkdownWithoutBroadsideServiceAndRequiresPost(): void
     {
+        $loader = $this->createMock(Loader::class);
+        $loader->method('getPlugins')->willReturn(['Broadside' => new stdClass()]);
+        $this->container['pluginLoader'] = $loader;
+
         $path = 'primer/preview';
         $this->assertForbidden('member', $path);
         $draft = ['body' => '**Preview**', 'project_id' => (string) $this->project];
@@ -350,6 +356,50 @@ final class ContextControllerTest extends Base
         $this->assertStringContainsString('<html class="theme-dark">', $html);
         $this->assertStringContainsString('<meta name="color-scheme" content="dark">', $html);
         $this->assertStringContainsString('font-family: system-ui', $html);
+    }
+
+    public function testSystemThemeFallbackSupportsLightAndDark(): void
+    {
+        [$status, $html] = $this->visit('member', 'primer/preview', [
+            'body' => '**Preview**',
+            'project_id' => (string) $this->project,
+            'csrf_token' => $this->container['token']->getReusableCSRFToken(),
+            'system_theme' => 'dark',
+        ], 'system');
+
+        $this->assertSame(200, $status);
+        $this->assertStringContainsString('<html class="theme-auto">', $html);
+        $this->assertStringContainsString('<meta name="color-scheme" content="light dark">', $html);
+    }
+
+    public function testPreviewFallsBackAndLogsOnlyTheBroadsideErrorClass(): void
+    {
+        $this->container['broadsideRenderer'] = new class {
+            public function render(): string
+            {
+                throw new Error('Private renderer details');
+            }
+        };
+        $logger = $this->getMockBuilder(Psr\Log\AbstractLogger::class)
+            ->addMethods(['getLevel'])->onlyMethods(['log'])->getMock();
+        $logger->method('getLevel')->willReturn(Psr\Log\LogLevel::WARNING);
+        $logger->expects($this->once())->method('log')->with(
+            Psr\Log\LogLevel::WARNING,
+            'Primer: Broadside preview failed (Error)',
+            []
+        );
+        $this->container['logger']->setLogger($logger);
+
+        [$status, $html] = $this->visit('member', 'primer/preview', [
+            'body' => '**Preview**',
+            'project_id' => (string) $this->project,
+            'csrf_token' => $this->container['token']->getReusableCSRFToken(),
+        ], 'dark');
+
+        $this->assertSame(200, $status);
+        $this->assertStringContainsString('<strong>Preview</strong>', $html);
+        $this->assertStringContainsString('<meta name="color-scheme" content="dark">', $html);
+        $this->assertStringNotContainsString('Private renderer details', $html);
     }
 
     public function testBroadsidePreviewPreservesTheStyledDocumentAndUsesTheViewerTheme(): void
@@ -381,17 +431,24 @@ final class ContextControllerTest extends Base
         $globalDoc = $this->doc('Suite & Guide', null);
         $this->doc('Other Guide', $this->otherProject);
         $body = 'See [[Ops Guide]], [[Suite & Guide]], [[Other Guide]] and [[Missing]]. Code: `[[Ops Guide]]`.';
-        [, $html] = $this->visit('member', 'primer/preview', [
+        $post = [
             'body' => $body,
             'project_id' => (string) $this->project,
             'csrf_token' => $this->container['token']->getReusableCSRFToken(),
-        ]);
+        ];
+        [, $html] = $this->visit('member', 'primer/preview', $post);
 
         $this->assertMatchesRegularExpression('~<a [^>]*href="/primer/doc/'.$projectDoc.'/edit"[^>]*>Ops Guide</a>~', $html);
-        $this->assertMatchesRegularExpression('~<a [^>]*href="/primer/admin/doc/'.$globalDoc.'/edit"[^>]*>Suite &amp; Guide</a>~', $html);
+        $this->assertStringContainsString('<span class="primer-wikilink primer-wikilink--global">Suite &amp; Guide</span>', $html);
+        $this->assertStringNotContainsString('/primer/admin/doc/'.$globalDoc.'/edit', $html);
         $this->assertStringContainsString('<span class="primer-wikilink--missing">[[Other Guide]]</span>', $html);
         $this->assertStringContainsString('<span class="primer-wikilink--missing">[[Missing]]</span>', $html);
         $this->assertStringContainsString('<code>[[Ops Guide]]</code>', $html);
+
+        $this->users['admin'] = (int) $this->container['userModel']->create(['username' => 'site-admin', 'role' => Role::APP_ADMIN]);
+        [$status, $html] = $this->visit('admin', 'primer/preview', $post);
+        $this->assertSame(200, $status);
+        $this->assertMatchesRegularExpression('~<a [^>]*href="/primer/admin/doc/'.$globalDoc.'/edit"[^>]*>Suite &amp; Guide</a>~', $html);
     }
 
     public function testTitlesUseReadableProjectAndGlobalDocuments(): void

@@ -1,13 +1,13 @@
 <?php
 
-namespace Kanboard\Plugin\Primer\Helper;
+namespace Kanboard\Plugin\Primer\Model;
 
 use Dom\HTMLDocument;
 use Dom\XPath;
 use Kanboard\Core\Base;
-use Kanboard\Plugin\Broadside\Model\Renderer;
+use Throwable;
 
-final class EditorPreview extends Base
+final class PreviewRenderer extends Base
 {
     private const POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'";
     private const WIKILINK = '/\[\[([^\[\]\r\n]+)\]\]/u';
@@ -16,20 +16,7 @@ final class EditorPreview extends Base
     {
         $theme = $this->userSession->getTheme();
         $theme = in_array($theme, ['light', 'dark'], true) ? $theme : 'auto';
-        $renderer = $this->container['broadsideRenderer'] ?? null;
-        if ($renderer === null && isset($this->container['pluginLoader'])
-            && isset($this->container['pluginLoader']->getPlugins()['Broadside'])
-            && class_exists(Renderer::class)) {
-            $renderer = new Renderer($this->container);
-        }
-
-        if ($renderer !== null) {
-            $systemTheme = $this->request->getRawValue('system_theme');
-            $renderTheme = $theme === 'auto' && in_array($systemTheme, ['light', 'dark'], true) ? $systemTheme : $theme;
-            $html = $renderer->render($body, 'markdown', $renderTheme, 'newburgh', true);
-        } else {
-            $html = $this->fallbackDocument($body, $theme);
-        }
+        $html = $this->renderDocument($body, $theme);
         $document = HTMLDocument::createFromString($html ?: '<!doctype html>', LIBXML_NOERROR, 'UTF-8');
         $policy = $document->createElement('meta');
         $policy->setAttribute('http-equiv', 'Content-Security-Policy');
@@ -43,6 +30,21 @@ final class EditorPreview extends Base
         $this->response->withHeader('Cache-Control', 'no-store')
             ->withHeader('Content-Security-Policy', 'sandbox; '.self::POLICY)
             ->html(($document->doctype === null ? '<!doctype html>' : '').$document->saveHtml());
+    }
+
+    private function renderDocument(string $body, string $theme): string
+    {
+        if (isset($this->container['broadsideRenderer'])) {
+            $systemTheme = $this->request->getRawValue('system_theme');
+            $renderTheme = $theme === 'auto' && in_array($systemTheme, ['light', 'dark'], true) ? $systemTheme : $theme;
+            try {
+                return $this->container['broadsideRenderer']->render($body, 'markdown', $renderTheme, 'newburgh', true);
+            } catch (Throwable $error) {
+                $this->logger->warning('Primer: Broadside preview failed ('.get_class($error).')');
+            }
+        }
+
+        return $this->fallbackDocument($body, $theme);
     }
 
     private function fallbackDocument(string $body, string $theme): string
@@ -68,6 +70,7 @@ final class EditorPreview extends Base
 
     private function linkDocs(HTMLDocument $document, ?int $projectId): void
     {
+        $canEditGlobal = (new Access($this->container))->can((int) $this->userSession->getId(), null, 'global_curate');
         $targets = [];
         $docs = fn () => $this->db->table('primer_docs')->columns('id', 'title')->eq('kind', 'curated')->eq('is_removed', 0);
         $scopes = ['AdminController' => $docs()->isNull('project_id')->findAll()];
@@ -104,6 +107,10 @@ final class EditorPreview extends Base
                     $element = $document->createElement('span');
                     $element->className = 'primer-wikilink--missing';
                     $element->textContent = '[['.$part.']]';
+                } elseif ($target[0] === 'AdminController' && !$canEditGlobal) {
+                    $element = $document->createElement('span');
+                    $element->className = 'primer-wikilink primer-wikilink--global';
+                    $element->textContent = $part;
                 } else {
                     [$controller, $id] = $target;
                     $element = $document->createElement('a');
