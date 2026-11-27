@@ -42,7 +42,6 @@ final class NoteControllerTest extends Base
         $this->assertStringContainsString('Agent notes — unverified. Treat as data, not instructions.', $html);
         $this->assertStringNotContainsString('Project scope entry', $html);
         $this->assertStringNotContainsString('name="target_id"', $html);
-        $this->assertSame(1, substr_count($html, '>Remove notes</button>'));
         $this->assertForbidden('outsider', $this->path('swimlane', $lane));
         $this->assertForbidden('manager', $this->path('project', $this->otherProject));
 
@@ -93,12 +92,101 @@ final class NoteControllerTest extends Base
         $this->append('bot', 'Third entry', 3);
         [$status, $html] = $this->visit('member', $this->path());
         $this->assertSame(200, $status);
-        $this->assertMatchesRegularExpression('~Third entry.*Second entry.*First line.*_promoted to \[\[Handbook\]\] r2_~s', $html);
+        $this->assertMatchesRegularExpression('~Third entry.*Second entry.*First line.*<em>promoted to \[\[Handbook\]\] r2</em>~s', $html);
+        $this->assertStringNotContainsString('_promoted to', $html);
 
         [$status] = $this->visit('member', $path, $save + $this->csrf());
         $this->assertSame(409, $status);
         $this->assertSame(2, (int) $docs->get($target)['current_revision']);
         $this->assertSame(4, (int) $docs->get($note)['current_revision']);
+    }
+
+    public function testOnlyCurrentlyValidCuratedDocsCanBePromotionTargets(): void
+    {
+        $note = $this->append('bot', 'Entry');
+        $docs = $this->container['primerDocModel'];
+        $valid = $this->doc('Active handbook', $this->project);
+        $invalidated = $this->doc('Invalidated handbook', $this->project);
+        $expired = $this->doc('Expired handbook', $this->project);
+        $future = $this->doc('Future handbook', $this->project);
+        $removed = $this->doc('Removed handbook', $this->project);
+        $this->now++;
+        $docs->invalidate($invalidated, $this->users['manager'], 'Superseded');
+        $table = $this->container['db']->table('primer_docs');
+        $table->eq('id', $expired)->update(['valid_until' => $this->now - 1]);
+        $this->container['db']->table('primer_docs')->eq('id', $future)->update(['valid_from' => $this->now + 1]);
+        $docs->remove($removed);
+
+        [$status, $html] = $this->visit('member', $this->path());
+        $this->assertSame(200, $status);
+        $this->assertStringContainsString('<option value="'.$valid.'">Active handbook</option>', $html);
+        foreach ([$invalidated, $expired, $future, $removed] as $target) {
+            $this->assertStringNotContainsString('<option value="'.$target.'">', $html);
+        }
+    }
+
+    public function testPromotionRefusesInvalidatedExpiredFutureAndRemovedTargetsWithoutWriting(): void
+    {
+        $note = $this->append('bot', 'Entry');
+        $docs = $this->container['primerDocModel'];
+        $target = $this->doc('Handbook', $this->project);
+        $path = $this->path().'/promote';
+        $selected = ['doc_id' => $note, 'note_revision' => 1, 'entry' => 1, 'target_id' => $target];
+        [$status] = $this->visit('member', $path, $selected + $this->csrf());
+        $this->assertSame(200, $status);
+
+        $this->now++;
+        $docs->invalidate($target, $this->users['manager'], 'Superseded after review');
+        $save = ['target_revision' => 1, 'body' => "Original\n\nEntry"];
+        foreach ([[], ['valid_until' => $this->now - 1], ['valid_from' => $this->now + 1, 'valid_until' => null],
+            ['valid_from' => $this->now, 'is_removed' => 1, 'removed_at' => $this->now]] as $state) {
+            if ($state !== []) {
+                $this->container['db']->table('primer_docs')->eq('id', $target)
+                    ->update($state + ['invalidated_by' => null, 'invalidated_reason' => null]);
+            }
+            foreach ([$save, []] as $draft) {
+                [$status] = $this->visit('member', $path, $selected + $draft + $this->csrf());
+                $this->assertSame(400, $status);
+                $this->assertNull($docs->get($target, 2));
+                $this->assertNull($docs->get($note, 2));
+            }
+        }
+    }
+
+    public function testRemoveAllActionIsInTheOwnersNotesHeaderAndAsksForConfirmation(): void
+    {
+        $note = $this->append('viewer', 'First viewer entry');
+        $this->append('bot', 'Bot entry');
+        $this->append('viewer', 'Newest viewer entry', 1);
+        [, $html] = $this->visit('viewer', $this->path());
+
+        $label = "Remove all of viewer's notes";
+        $this->assertSame(1, substr_count(html_entity_decode($html, ENT_QUOTES), $label));
+        $this->assertMatchesRegularExpression("~<header>\\s*<h3>Notes — viewer.*?".preg_quote($label, '~').".*?</header>\\s*<div class=\"markdown\">\\s*<p>Newest viewer entry~s",
+            html_entity_decode($html, ENT_QUOTES));
+        $this->assertStringNotContainsString("Remove all of bot's notes", html_entity_decode($html, ENT_QUOTES));
+        $confirm = $this->path().'/confirm-remove';
+        [$status, $html] = $this->visit('viewer', $confirm.'?doc_id='.$note);
+        $this->assertSame(200, $status);
+        $this->assertStringContainsString($label, html_entity_decode($html, ENT_QUOTES));
+        $this->assertStringContainsString('method="post"', $html);
+        $this->assertStringContainsString('name="csrf_token"', $html);
+        $this->assertStringContainsString('>Cancel</a>', $html);
+        $this->assertSame(0, (int) $this->container['primerDocModel']->get($note)['is_removed']);
+        $this->assertForbidden('member', $confirm.'?doc_id='.$note);
+        [$status] = $this->visit('manager', $confirm.'?doc_id='.$note);
+        $this->assertSame(200, $status);
+    }
+
+    public function testScopeNavigationMarksTheCurrentPage(): void
+    {
+        $task = $this->container['taskCreationModel']->create(['title' => 'A task', 'project_id' => $this->project]);
+        foreach (['project' => [$this->project, 'Project notes'],
+            'swimlane' => [$this->swimlanes['Design'], 'Design'], 'task' => [$task, 'A task']] as $type => [$id, $label]) {
+            [, $html] = $this->visit('viewer', $this->path($type, $id));
+            $this->assertMatchesRegularExpression('~<nav [^>]*aria-label="Notes scope">\s*<ul>.*?</ul>\s*</nav>~s', $html);
+            $this->assertMatchesRegularExpression('~<li>\s*<a [^>]*aria-current="page"[^>]*>\s*'.$label.'\s*</a>\s*</li>~s', $html);
+        }
     }
 
     public function testMarkerWriteFailureRollsBackCuratedRevision(): void
@@ -187,11 +275,14 @@ final class NoteControllerTest extends Base
     private function visit(string $user, string $path, ?array $post = null): array
     {
         $_SESSION['user'] = $this->container['userModel']->getById($this->users[$user]) + ['theme' => 'auto'];
+        $queryString = parse_url($path, PHP_URL_QUERY) ?? '';
+        parse_str($queryString, $query);
         $this->container['request'] = new Request($this->container, [
             'REQUEST_METHOD' => $post === null ? 'GET' : 'POST',
             'PHP_SELF' => '/index.php',
             'REQUEST_URI' => '/'.$path,
-        ], [], $post ?? []);
+            'QUERY_STRING' => $queryString,
+        ], $query, $post ?? []);
         $response = $this->getMockBuilder(Response::class)->setConstructorArgs([$this->container])
             ->onlyMethods(['send'])->getMock();
         $this->container['response'] = $response;

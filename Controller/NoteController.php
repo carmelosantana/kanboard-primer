@@ -6,6 +6,7 @@ use InvalidArgumentException;
 use JsonRPC\Exception\AccessDeniedException;
 use Kanboard\Controller\BaseController;
 use Kanboard\Core\Controller\AccessForbiddenException;
+use Kanboard\Core\Markdown;
 use Kanboard\Plugin\Primer\Model\Access;
 use Kanboard\Plugin\Primer\Model\NoteModel;
 use Kanboard\Plugin\Primer\Model\RevisionConflict;
@@ -67,21 +68,44 @@ final class NoteController extends BaseController
         ]));
     }
 
+    public function confirmRemove(): void
+    {
+        $scope = $this->scope('read');
+        $note = $this->removableNote($scope, $this->request->getIntegerParam('doc_id'));
+        $this->render($scope, [
+            'removeId' => (int) $note['id'],
+            'removeLabel' => $this->removalLabel($note),
+        ]);
+    }
+
     public function remove(): void
     {
         $scope = $this->scope('read');
         $this->requirePost();
         $id = filter_var($this->request->getRawValue('doc_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        $note = $id === false ? null : ((new NoteModel($this->container))->scopeDocs($scope, $id)[0] ?? null);
+        $note = $this->removableNote($scope, $id === false ? 0 : $id);
+        $this->primerDocModel->remove((int) $note['id']);
+        $this->response->withStatusCode(302)->redirect($this->helper->url->to('NoteController', 'panel', $scope + [
+            'plugin' => 'Primer',
+        ]));
+    }
+
+    private function removableNote(array $scope, int $id): array
+    {
+        $note = (new NoteModel($this->container))->scopeDocs($scope, $id)[0] ?? null;
         $userId = (int) $this->userSession->getId();
         if ($note === null || ((int) $note['owner_id'] !== $userId && !$this->can($scope['project_id'], 'attach'))) {
             throw new AccessForbiddenException();
         }
 
-        $this->primerDocModel->remove($id);
-        $this->response->withStatusCode(302)->redirect($this->helper->url->to('NoteController', 'panel', $scope + [
-            'plugin' => 'Primer',
-        ]));
+        return $note;
+    }
+
+    private function removalLabel(array $note): string
+    {
+        $username = $this->userModel->getById($note['owner_id'])['username'] ?? null;
+
+        return $username === null ? t('Remove all entries in %s', $note['title']) : t("Remove all of %s's notes", $username);
     }
 
     private function scope(string $action): array
@@ -127,24 +151,33 @@ final class NoteController extends BaseController
         $userId = (int) $this->userSession->getId();
         $notes = new NoteModel($this->container);
         $canManage = $this->can($projectId, 'attach');
+        $markdown = (new Markdown($this->container, false))->setSafeMode(true)->setBreaksEnabled(true);
         $entries = [];
+        $removalLabels = [];
         foreach ($notes->scopeDocs($scope) as $note) {
+            if ($canManage || (int) $note['owner_id'] === $userId) {
+                $removalLabels[$note['id']] = $this->removalLabel($note);
+            }
             foreach ($notes->entries($note) as $number => $entry) {
                 $entries[] = $entry + [
                     'number' => $number,
                     'note' => $note,
-                    'canRemove' => $canManage || (int) $note['owner_id'] === $userId,
+                    'html' => $markdown->text($entry['text']).$markdown->text($entry['markers']),
                 ];
             }
         }
         usort($entries, static fn (array $a, array $b): int => [$b['created_at'], $b['id']] <=> [$a['created_at'], $a['id']]);
 
-        $targets = $this->can($projectId, 'promote')
-            ? $this->db->table('primer_docs')->columns('id', 'title')->eq('project_id', $projectId)->eq('kind', 'curated')
-                ->eq('is_removed', 0)->asc('title')->findAll()
-            : [];
+        $targets = [];
+        if ($this->can($projectId, 'promote')) {
+            $now = ($this->primerClock)();
+            $curated = $this->db->table('primer_docs')->columns('id', 'title', 'valid_from', 'valid_until')
+                ->eq('project_id', $projectId)->eq('kind', 'curated')->eq('is_removed', 0)->asc('title')->findAll();
+            $targets = array_filter($curated, fn (array $doc): bool => $this->primerDocModel->isValidAt($doc, $now));
+        }
         $this->render($scope, [
             'entries' => $entries,
+            'removalLabels' => $removalLabels,
             'targets' => $targets,
             'swimlanes' => $this->swimlaneModel->getAll($projectId),
             'scopeName' => match ($scope['scope_type']) {

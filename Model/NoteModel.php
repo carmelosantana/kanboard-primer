@@ -143,9 +143,12 @@ final class NoteModel extends Base
     {
         $note = $this->scopeDocs($scope, $selection['doc_id'])[0] ?? null;
         $target = $this->primerDocModel->get($selection['target_id']);
-        if ($note === null || $target === null || $target['kind'] !== 'curated' || (int) $target['is_removed'] !== 0
+        if ($note === null || $target === null || $target['kind'] !== 'curated'
             || (int) $target['project_id'] !== $scope['project_id']) {
             throw new AccessDeniedException();
+        }
+        if ((int) $target['is_removed'] !== 0 || !$this->primerDocModel->isValidAt($target, ($this->primerClock)())) {
+            throw new InvalidArgumentException('Curated doc is unavailable.');
         }
         $current = (int) $note['current_revision'];
         if ($current !== $selection['note_revision']) {
@@ -164,7 +167,7 @@ final class NoteModel extends Base
         $docs = $this->primerDocModel;
         $docs->transaction(function () use ($docs, $scope, $selection, $targetRevision, $body, $userId): void {
             [$note, $entry, $target] = $this->preparePromotion($scope, $selection);
-            $revision = $docs->save((int) $target['id'], $body, [], $userId, $targetRevision);
+            $revision = $docs->save((int) $target['id'], $body, [], $userId, $targetRevision, requireValid: true);
 
             $current = (int) $note['current_revision'];
             $previousBody = $docs->get((int) $note['id'], $current)['revision']['body'];

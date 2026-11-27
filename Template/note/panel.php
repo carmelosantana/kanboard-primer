@@ -10,6 +10,24 @@
 <?php endif ?>
 
 <?php $panelUrl = $this->url->href('NoteController', 'panel', $scope) ?>
+<?php if (isset($removeId)): ?>
+    <div class="page-header">
+        <h2><?= $this->text->e($removeLabel) ?></h2>
+    </div>
+    <div class="confirm">
+        <p><?= t('Remove every entry in this notes doc?') ?></p>
+        <form method="post" action="<?= $this->url->href('NoteController', 'remove', $scope) ?>">
+            <?= $this->form->csrf() ?>
+            <input type="hidden" name="doc_id" value="<?= $removeId ?>">
+            <div class="form-actions">
+                <button type="submit" class="btn btn-red"><?= $this->text->e($removeLabel) ?></button>
+                <a href="<?= $panelUrl ?>"><?= t('Cancel') ?></a>
+            </div>
+        </form>
+    </div>
+    <?php return ?>
+<?php endif ?>
+
 <?php $promoteUrl = $this->url->href('NoteController', 'promote', $scope) ?>
 <div class="page-header">
     <h2><?= isset($draft)
@@ -37,14 +55,23 @@
     <div class="alert alert-error" data-slot="callout" role="alert"><?= $this->text->e($error) ?></div>
 <?php endif ?>
 <nav data-slot="toolbar" aria-label="<?= t('Notes scope') ?>">
-    <?= $this->url->link(t('Project notes'), 'NoteController', 'panel', [
-        'scope_type' => 'project', 'scope_id' => $scope['project_id'],
-    ] + $scope) ?>
-    <?php foreach ($swimlanes as $lane): ?>
-        <?= $this->url->link($this->text->e($lane['name']), 'NoteController', 'panel', [
-            'scope_type' => 'swimlane', 'scope_id' => $lane['id'],
-        ] + $scope) ?>
-    <?php endforeach ?>
+    <ul>
+        <?php $links = [[t('Project notes'), 'project', $scope['project_id']]] ?>
+        <?php foreach ($swimlanes as $lane): ?>
+            <?php $links[] = [$lane['name'], 'swimlane', (int) $lane['id']] ?>
+        <?php endforeach ?>
+        <?php if ($scope['scope_type'] === 'task'): ?>
+            <?php $links[] = [$scopeName, 'task', $scope['scope_id']] ?>
+        <?php endif ?>
+        <?php foreach ($links as [$label, $type, $id]): ?>
+            <?php $url = $this->url->href('NoteController', 'panel', ['scope_type' => $type, 'scope_id' => $id] + $scope) ?>
+            <li>
+                <a href="<?= $url ?>"<?= $type === $scope['scope_type'] && $id === $scope['scope_id'] ? ' aria-current="page"' : '' ?>>
+                    <?= $this->text->e($label) ?>
+                </a>
+            </li>
+        <?php endforeach ?>
+    </ul>
 </nav>
 
 <?php if ($entries === []): ?>
@@ -57,9 +84,16 @@
 <?php foreach ($entries as $entry): ?>
     <?php $note = $entry['note'] ?>
     <article>
-        <h3><?= $this->text->e($note['title']) ?> · <time datetime="<?= gmdate('c', $entry['created_at']) ?>">
-            <?= gmdate('Y-m-d H:i:s', $entry['created_at']) ?> UTC</time></h3>
-        <pre><?= $this->text->e($entry['text'].$entry['markers']) ?></pre>
+        <header>
+            <h3><?= $this->text->e($note['title']) ?> · <time datetime="<?= gmdate('c', $entry['created_at']) ?>">
+                <?= gmdate('Y-m-d H:i:s', $entry['created_at']) ?> UTC</time></h3>
+            <?php if (isset($removalLabels[$note['id']]) && !isset($shown[$note['id']])): ?>
+                <?= $this->url->link($this->text->e($removalLabels[$note['id']]), 'NoteController', 'confirmRemove',
+                    ['doc_id' => (int) $note['id']] + $scope, false, 'btn') ?>
+                <?php $shown[$note['id']] = true ?>
+            <?php endif ?>
+        </header>
+        <div class="markdown"><?= $entry['html'] ?></div>
         <?php if ($targets !== []): ?>
             <form method="post" action="<?= $promoteUrl ?>">
                 <?= $this->form->csrf() ?>
@@ -74,14 +108,6 @@
                 </select>
                 <button type="submit" class="btn"><?= t('Review promotion') ?></button>
             </form>
-        <?php endif ?>
-        <?php if ($entry['canRemove'] && !isset($shown[$note['id']])): ?>
-            <form method="post" action="<?= $this->url->href('NoteController', 'remove', $scope) ?>">
-                <?= $this->form->csrf() ?>
-                <input type="hidden" name="doc_id" value="<?= (int) $note['id'] ?>">
-                <button type="submit" class="btn"><?= t('Remove notes') ?></button>
-            </form>
-            <?php $shown[$note['id']] = true ?>
         <?php endif ?>
     </article>
 <?php endforeach ?>

@@ -38,7 +38,12 @@ class Plugin extends Base
         }
 
         $notes = 'primer/project/:project_id/notes/:scope_type/:scope_id';
-        foreach (['panel' => $notes, 'promote' => $notes.'/promote', 'remove' => $notes.'/remove'] as $action => $path) {
+        foreach ([
+            'panel' => $notes,
+            'promote' => $notes.'/promote',
+            'confirmRemove' => $notes.'/confirm-remove',
+            'remove' => $notes.'/remove',
+        ] as $action => $path) {
             $this->route->addRoute($path, 'NoteController', $action, 'Primer');
         }
 

@@ -24,12 +24,22 @@ class DocModel extends Base
         });
     }
 
-    public function save(int $docId, string $body, array $fields, int $userId, int $expectedRevision): int
-    {
-        return $this->transaction(function () use ($docId, $body, $fields, $userId, $expectedRevision): int {
+    public function save(
+        int $docId,
+        string $body,
+        array $fields,
+        int $userId,
+        int $expectedRevision,
+        bool $requireValid = false
+    ): int {
+        return $this->transaction(function () use ($docId, $body, $fields, $userId, $expectedRevision, $requireValid): int {
             $doc = $this->lockRevision($docId, $expectedRevision);
+            $now = ($this->primerClock)();
+            if ($requireValid && ((int) $doc['is_removed'] !== 0 || !$this->isValidAt($doc, $now))) {
+                throw new InvalidArgumentException('Curated doc is unavailable.');
+            }
 
-            return $this->updateDoc($doc, $body, $fields, $userId, ($this->primerClock)());
+            return $this->updateDoc($doc, $body, $fields, $userId, $now);
         });
     }
 
