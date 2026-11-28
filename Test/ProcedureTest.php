@@ -8,6 +8,7 @@ use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\Primer\Api\PrimerProcedure;
 use Kanboard\Plugin\Primer\Model\AttachmentModel;
 use Kanboard\Plugin\Primer\Model\Frontmatter;
+use Kanboard\Plugin\Primer\Model\NoteModel;
 use KanboardTests\units\Base;
 
 require_once __DIR__.'/PrimerHarness.php';
@@ -405,6 +406,26 @@ class ProcedureTest extends Base
         $this->loginAs('outsider');
         $this->assertDenied('contextDocGet', ['doc_id' => $id]);
         $this->assertDenied('contextNoteAppend', ['scope_type' => 'task', 'scope_id' => $task, 'body' => 'Denied']);
+    }
+
+    public function testBundleCountsAgentEntriesBeforeAndAfterPromotion(): void
+    {
+        $scope = ['project_id' => $this->project];
+        $noteScope = $scope + ['scope_type' => 'project', 'scope_id' => $this->project];
+        $notes = new NoteModel($this->container);
+        $id = $notes->append('project', $this->project, 'First entry', 0, $this->users['bot'])['doc_id'];
+        $notes->append('project', $this->project, 'Second entry', 1, $this->users['bot']);
+        $target = $this->doc('Handbook');
+
+        $this->now++;
+        $notes->promote($noteScope, [
+            'doc_id' => $id, 'entry' => 1, 'target_id' => $target, 'note_revision' => 2,
+        ], 1, 'First entry', $this->users['member']);
+
+        $past = $this->call('contextGet', $scope + ['as_of' => self::NOW]);
+        $this->assertStringContainsString("- [Notes — bot](primer:doc/$id@2) — 2 entries · optional · project", $past['markdown']);
+        $live = $this->call('contextGet', $scope);
+        $this->assertStringContainsString("- [Notes — bot](primer:doc/$id@3) — 2 entries · optional · project", $live['markdown']);
     }
 
     public function testNoteConflictsReturnTheExistingDocIdAndRevisionWithoutWriting(): void

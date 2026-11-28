@@ -123,15 +123,15 @@ final class NoteModel extends Base
 
     public function rebuildRevision(array $revision, ?int $asOf = null): array
     {
-        $rows = $this->revisionRows((int) $revision['doc_id'], (int) $revision['number'], $asOf);
+        $entries = $this->groupPromotions($this->revisionRows((int) $revision['doc_id'], (int) $revision['number'], $asOf));
         $parts = [];
-        foreach ($this->groupPromotions($rows) as $row) {
+        foreach ($entries as $row) {
             $parts[] = $row['body'];
             array_push($parts, ...$row['markers']);
         }
         $revision['body'] = implode("\n\n", $parts);
         $revision['hash'] = hash('sha256', $revision['body']);
-        $revision['entry_count'] = count($rows);
+        $revision['entry_count'] = count($entries);
 
         return $revision;
     }
