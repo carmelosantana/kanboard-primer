@@ -95,7 +95,11 @@ final class PrimerApiModel extends Base
             if (empty($metadata)) {
                 throw new AccessDeniedException();
             }
-            $this->requireRead($userId, isset($metadata['project_id']) ? (int) $metadata['project_id'] : null);
+            $docProjectId = isset($metadata['project_id']) ? (int) $metadata['project_id'] : null;
+            $this->requireRead($userId, $docProjectId);
+            if ($projectId !== null && $projectId !== $docProjectId) {
+                throw new InvalidArgumentException('doc_id does not belong to project_id.');
+            }
         } else {
             $this->requireRead($userId, $projectId);
             $title ??= '';

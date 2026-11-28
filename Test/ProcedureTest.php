@@ -313,6 +313,35 @@ class ProcedureTest extends Base
         $this->assertNull($this->call('contextDocGet', $scope + ['title' => 'Opérations', 'revision' => 99]));
     }
 
+    public function testDocIdMustBelongToTheRequestedReadableProject(): void
+    {
+        $local = $this->doc('Project guide');
+        $global = $this->doc('Suite guide', projectId: 0);
+        $this->container['projectUserRoleModel']->addUser(
+            $this->otherProject, $this->users['manager'], Role::PROJECT_MANAGER
+        );
+        $this->loginAs('manager');
+
+        $this->assertSame($this->call('contextDocGet', ['doc_id' => $local]), $this->call('contextDocGet', [
+            'doc_id' => $local, 'project_id' => $this->project,
+        ]));
+        foreach ([$local, $global] as $docId) {
+            $error = $this->rpcError('contextDocGet', ['doc_id' => $docId, 'project_id' => $this->otherProject]);
+            $this->assertSame(-32602, $error['code']);
+        }
+    }
+
+    public function testDocIdWithProjectPreservesAccessDeniedForUnreadableAndMissingDocs(): void
+    {
+        $docId = $this->doc('Private guide');
+        $this->loginAs('outsider');
+        $scope = ['project_id' => $this->otherProject];
+
+        $unreadable = $this->rpcError('contextDocGet', $scope + ['doc_id' => $docId]);
+        $this->assertSame(403, $unreadable['code']);
+        $this->assertSame($unreadable, $this->rpcError('contextDocGet', $scope + ['doc_id' => $docId + 1]));
+    }
+
     public function testListsGlobalAndProjectSummariesWithLiveAttachmentsAndCurrentBodySearch(): void
     {
         $id = $this->doc('Design guide', body: 'legacykeyword');
