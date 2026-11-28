@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DIFF_MAX_CELLS, lineDiff } from '../../Assets/js/diff.js';
+import * as diffModule from '../../Assets/js/diff.js';
+
+const { DIFF_MAX_CELLS, DIFF_MAX_LINES, lineDiff } = diffModule;
 
 test('inserts a line between matching lines', () => {
     assert.deepEqual(lineDiff('one\nthree', 'one\ntwo\nthree'), [
@@ -50,15 +52,15 @@ function repeatedLines(text, count) {
 }
 
 test('compares revisions just under the cell limit', () => {
-    const diff = lineDiff(repeatedLines('old', 1_999), repeatedLines('new', 2_001));
-    assert.equal(diff.length, 4_000);
-    assert.deepEqual(diff[1_998], { op: 'del', text: 'old' });
-    assert.deepEqual(diff[1_999], { op: 'add', text: 'new' });
+    const diff = lineDiff(repeatedLines('old', 1_998), repeatedLines('new', 2_000));
+    assert.equal(diff.length, 3_998);
+    assert.deepEqual(diff[1_997], { op: 'del', text: 'old' });
+    assert.deepEqual(diff[1_998], { op: 'add', text: 'new' });
     assert.equal(DIFF_MAX_CELLS, 4_000_000);
 });
 
 test('skips an oversized comparison in well under a second', () => {
-    const before = repeatedLines('old', 2_000);
+    const before = repeatedLines('old', 1_999);
     const after = repeatedLines('new', 2_001);
     const start = performance.now();
     const diff = lineDiff(before, after);
@@ -67,12 +69,27 @@ test('skips an oversized comparison in well under a second', () => {
     assert.ok(elapsed < 500, `oversized comparison took ${elapsed} ms`);
 });
 
-test('trims large common prefixes and suffixes before applying the limit', () => {
-    const prefix = repeatedLines('prefix', 20_000) + '\n';
-    const suffix = '\n' + repeatedLines('suffix', 20_000);
+test('skips a skewed comparison above the total line limit', () => {
+    assert.ok(lineDiff('old', repeatedLines('new', 100_000)) === null);
+});
+
+test('compares revisions at the total line limit', () => {
+    const revision = repeatedLines('same', 10_000);
+    assert.equal(lineDiff(revision, revision).length, 10_000);
+    assert.equal(DIFF_MAX_LINES, 20_000);
+});
+
+test('counts shared lines toward the total line limit', () => {
+    const revision = repeatedLines('same', 10_000);
+    assert.ok(lineDiff(revision, revision + '\nnew') === null);
+});
+
+test('trims large common prefixes and suffixes before applying the cell limit', () => {
+    const prefix = repeatedLines('prefix', 4_000) + '\n';
+    const suffix = '\n' + repeatedLines('suffix', 4_000);
     const diff = lineDiff(prefix + 'old' + suffix, prefix + 'new' + suffix);
-    assert.equal(diff.length, 40_002);
-    assert.deepEqual(diff.slice(19_999, 20_003), [
+    assert.equal(diff.length, 8_002);
+    assert.deepEqual(diff.slice(3_999, 4_003), [
         { op: 'same', text: 'prefix' },
         { op: 'del', text: 'old' },
         { op: 'add', text: 'new' },

@@ -1,8 +1,13 @@
 export const DIFF_MAX_CELLS = 4_000_000;
+export const DIFF_MAX_LINES = 20_000;
 
 export function lineDiff(a, b) {
     const before = a === '' ? [] : a.split(/\r\n|\n|\r/);
     const after = b === '' ? [] : b.split(/\r\n|\n|\r/);
+    if (before.length + after.length > DIFF_MAX_LINES) {
+        return null;
+    }
+
     let start = 0;
     let endBefore = before.length;
     let endAfter = after.length;
@@ -17,15 +22,16 @@ export function lineDiff(a, b) {
 
     const rows = endBefore - start;
     const columns = endAfter - start;
-    if (rows * columns > DIFF_MAX_CELLS) {
+    const stride = columns + 1;
+    const cells = (rows + 1) * stride;
+    if (cells > DIFF_MAX_CELLS) {
         return null;
     }
 
     // Use one buffer so narrow comparisons do not allocate an array per line.
-    const stride = columns + 1;
     let lengths;
     if (rows > 0 && columns > 0) {
-        lengths = new Uint32Array((rows + 1) * stride);
+        lengths = new Uint32Array(cells);
         for (let i = rows - 1; i >= 0; i--) {
             for (let j = columns - 1; j >= 0; j--) {
                 const cell = i * stride + j;
