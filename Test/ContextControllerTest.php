@@ -88,6 +88,9 @@ final class ContextControllerTest extends Base
         $this->assertStringContainsString('<td>r1</td>', $html);
         $this->assertStringContainsString('<td>r3</td>', $html);
         $this->assertStringContainsString('Assets/js/diff.js', $html);
+        $this->assertStringContainsString('These revisions are too large to compare here.', $html);
+        $this->assertMatchesRegularExpression('~<pre[^>]*data-primer-raw-from[^>]*></pre>~', $html);
+        $this->assertMatchesRegularExpression('~<pre[^>]*data-primer-raw-to[^>]*></pre>~', $html);
         $this->assertStringContainsString(htmlspecialchars($body), $html);
         $this->assertStringNotContainsString($body, $html);
         $this->assertStringNotContainsString('Middle draft', $html);

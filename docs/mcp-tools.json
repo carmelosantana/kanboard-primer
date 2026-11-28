@@ -17,7 +17,7 @@
                         "required": [],
                         "optional": ["project_id", "swimlane_id", "task_id", "budget", "as_of"]
                     },
-                    "errors": [-32001]
+                    "errors": [-32001, -32602]
                 },
                 {
                     "name": "doc",

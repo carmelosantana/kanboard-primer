@@ -18,7 +18,7 @@ class McpContractTest extends Base
 
         $expectedActions = [
             'context_read' => [
-                'get' => ['contextGet', [-32001]],
+                'get' => ['contextGet', [-32001, -32602]],
                 'doc' => ['contextDocGet', []],
                 'list' => ['contextDocList', []],
                 'export' => ['contextExport', []],
