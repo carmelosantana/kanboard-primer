@@ -139,6 +139,7 @@ final class NoteControllerTest extends Base
             .'<p data-slot="badge" class="primer-promotion">\s*Promoted to Handbook \(revision 2\)\s*</p>~s', $html);
         $this->assertSame(1, substr_count($html, 'class="primer-promotion"'));
         $this->assertStringNotContainsString('_promoted to', $html);
+        $this->assertStringContainsString('plugins/Primer/Assets/css/primer.css', $html);
         $third = ['entry' => 4, 'note_revision' => 4] + $selected;
         [$status, $html] = $this->visit('member', $path, $third + $this->csrf());
         $this->assertSame(200, $status);

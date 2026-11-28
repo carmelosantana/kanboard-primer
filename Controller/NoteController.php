@@ -198,6 +198,7 @@ final class NoteController extends BaseController
 
     private function render(array $scope, array $params, int $status = 200): void
     {
+        $this->hook->on('template:layout:css', ['template' => 'plugins/Primer/Assets/css/primer.css']);
         $this->response->html($this->helper->layout->project('Primer:note/panel', $params + [
             'title' => t('Notes'),
             'project' => $this->projectModel->getById($scope['project_id']),
