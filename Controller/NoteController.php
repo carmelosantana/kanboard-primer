@@ -53,8 +53,11 @@ final class NoteController extends BaseController
             session_set('primer_lint_'.$scope['project_id'], SecretLint::scan($body));
         } catch (AccessDeniedException) {
             throw new AccessForbiddenException();
-        } catch (InvalidArgumentException) {
-            $this->renderPanel($scope, t('Select a valid notes entry and curated doc.'), 400);
+        } catch (InvalidArgumentException $error) {
+            $message = $error->getMessage() === NoteModel::FULL_MESSAGE
+                ? t(NoteModel::FULL_MESSAGE)
+                : t('Select a valid notes entry and curated doc.');
+            $this->renderPanel($scope, $message, 400);
             return;
         } catch (RevisionConflict) {
             $this->renderPanel($scope, t('The notes or curated doc changed. Select the entry again to review the current text.'), 409);

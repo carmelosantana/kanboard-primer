@@ -24,7 +24,7 @@ class McpContractTest extends Base
                 'export' => ['contextExport', []],
             ],
             'context_write' => [
-                'note_append' => ['contextNoteAppend', [-32002, -32003]],
+                'note_append' => ['contextNoteAppend', [-32002, -32003, -32602]],
             ],
         ];
 

@@ -28,17 +28,15 @@ class PackerTest extends Base
     {
         $firstBody = "  Suite rules\r\n\r\n![[artifact:12@3]]\n ";
         $secondBody = "Use [[Zulu]].\n";
+        $note = $this->entry(3, 'Notes — bot (task 42)', 'optional', 'task', '', 3, 'notes');
+        $note['revision']['entry_count'] = 2;
         $retired = $this->entry(4, 'Retired', 'always', 'project', 'Retired body');
         $result = $this->pack([
             'docs' => [
                 $this->entry(1, 'Zulu', 'always', 'project', $firstBody),
                 $this->entry(2, 'Alpha', 'always', 'project', $secondBody),
             ],
-            'notes' => [
-                $this->entry(3, 'Notes — bot (task 42)', 'optional', 'task',
-                    "### 2025-11-24T16:00:00+00:00 — bot\n\nPrivate first body\n\n".
-                    "### 2025-11-24T17:00:00+00:00 — bot\n\nPrivate second body", 3, 'notes'),
-            ],
+            'notes' => [$note],
             'replaced' => [
                 ['doc' => $retired['doc'] + ['revision' => $retired['revision'], 'layer' => 'project'],
                  'by' => ['id' => 2, 'title' => 'Alpha']],

@@ -171,7 +171,7 @@ class DocModel extends Base
         return $nextRevision;
     }
 
-    /** Returns the doc metadata with the selected revision row under the revision key. */
+    /** Returns doc metadata and the selected revision, with note entries rebuilt through that revision. */
     public function get(int $docId, ?int $revision = null): ?array
     {
         $doc = $this->query('SELECT * FROM primer_docs WHERE id = ?', [$docId])->fetch(PDO::FETCH_ASSOC);
@@ -181,7 +181,14 @@ class DocModel extends Base
         $row = $this->query('SELECT * FROM primer_revisions WHERE doc_id = ? AND number = ?',
             [$docId, $revision ?? $doc['current_revision']])->fetch(PDO::FETCH_ASSOC);
 
-        return $row === false ? null : $doc + ['revision' => $row];
+        if ($row === false) {
+            return null;
+        }
+        if ($doc['kind'] === 'notes') {
+            $row = (new NoteModel($this->container))->rebuildRevision($row);
+        }
+
+        return $doc + ['revision' => $row];
     }
 
     public function revisionAt(int $docId, int $asOf): ?array
@@ -245,8 +252,9 @@ class DocModel extends Base
             $query = implode(' ', array_map(static fn (string $term): string => '"'.str_replace('"', '""', $term).'"', $terms));
         }
 
-        return $this->query("SELECT d.* FROM primer_docs d
-            JOIN primer_revisions r ON r.doc_id = d.id AND r.number = d.current_revision
+        return $this->query("SELECT DISTINCT d.* FROM primer_docs d
+            JOIN primer_revisions r ON r.doc_id = d.id
+                AND (r.number = d.current_revision OR (d.kind = 'notes' AND r.number < d.current_revision))
             $join WHERE $scope AND d.is_removed = 0 AND $match ORDER BY d.title, d.id",
             [...$params, $query])->fetchAll(PDO::FETCH_ASSOC);
     }

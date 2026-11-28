@@ -61,6 +61,8 @@ class NoteModelTest extends Base
         $this->assertSame(['swimlane', 'swimlane'], array_column($current['notes'], 'layer'));
         $this->assertSame([$bot['doc_id'], $viewer['doc_id']], array_map('intval', array_column(array_column($current['notes'], 'doc'), 'id')));
         $firstEntry = '### '.gmdate('c', self::NOW)." — bot\n\nFirst entry";
+        $this->assertSame(1, $past['notes'][0]['revision']['entry_count']);
+        $this->assertSame(2, $current['notes'][0]['revision']['entry_count']);
         $this->assertSame($firstEntry, $past['notes'][0]['revision']['body']);
         $this->assertSame($firstEntry."\n\n### ".gmdate('c', $this->now)." — bot\n\nSecond entry",
             $current['notes'][0]['revision']['body']);
@@ -74,7 +76,7 @@ class NoteModelTest extends Base
         (new NoteModel($this->container))->append('swimlane', $this->swimlanes['Design'], 'Denied', 0, $this->users['outsider']);
     }
 
-    public function testCumulativeLimitCountsHeadersAndSeparatorsAndLeavesRevisionUnchanged(): void
+    public function testDocLimitCountsStoredEntryBytesAndLeavesRevisionUnchanged(): void
     {
         $notes = new NoteModel($this->container);
         $docs = $this->container['primerDocModel'];
@@ -83,20 +85,19 @@ class NoteModelTest extends Base
             $result = $notes->append('project', $this->project, $body, $revision, $this->users['bot']);
         }
         $id = $result['doc_id'];
-        $current = $docs->get($id);
-        $overhead = strlen("\n\n### ".gmdate('c', self::NOW)." — bot\n\n");
-        $room = 1048576 - strlen($current['revision']['body']) - $overhead;
+        $overhead = strlen("### ".gmdate('c', self::NOW)." — bot\n\n");
+        $room = 1048576 - 15 * (strlen($body) + $overhead) - $overhead;
         $result = $notes->append('project', $this->project, substr($body, 0, $room), 15, $this->users['bot']);
         $this->assertSame(16, $result['revision']);
         $full = $docs->get($id);
-        $this->assertSame(1048576, strlen($full['revision']['body']));
+        $this->assertSame(1048576, array_sum(array_map('strlen', array_column($this->storedRows($id), 'body'))));
         $this->now++;
 
         try {
             $notes->append('project', $this->project, 'One more entry', 16, $this->users['bot']);
             $this->fail('An append exceeded the notes size limit.');
         } catch (InvalidArgumentException $error) {
-            $this->assertSame('notes are full; ask a member to promote or remove them', $error->getMessage());
+            $this->assertSame('notes are full; ask a project manager to remove old notes', $error->getMessage());
         }
 
         $this->assertSame($full, $docs->get($id));
@@ -104,28 +105,29 @@ class NoteModelTest extends Base
         $this->assertSame(1, $this->container['db']->table('primer_attachments')->count());
     }
 
-    public function testRevisionLimitLeavesTheFullDocAndItsHistoryUnchanged(): void
+    public function testAppendsStoreOnlyTheirOwnEntryAndHaveNoRevisionCountLimit(): void
     {
         $notes = new NoteModel($this->container);
-        $docs = $this->container['primerDocModel'];
-        for ($revision = 0; $revision < 200; $revision++) {
-            $result = $notes->append('project', $this->project, 'Entry', $revision, $this->users['bot']);
-        }
-        $id = $result['doc_id'];
-        $this->assertSame(200, $result['revision']);
-        $full = $docs->get($id);
-        $this->now++;
-
-        try {
-            $notes->append('project', $this->project, 'One more entry', 200, $this->users['bot']);
-            $this->fail('An append exceeded the notes revision limit.');
-        } catch (InvalidArgumentException $error) {
-            $this->assertSame('notes are full; ask a member to promote or remove them', $error->getMessage());
+        $expected = [];
+        for ($revision = 0; $revision < 201; $revision++) {
+            $body = "Entry $revision";
+            $expected[] = '### '.gmdate('c', self::NOW)." — bot\n\n$body";
+            $result = $notes->append('project', $this->project, $body, $revision, $this->users['bot']);
         }
 
-        $this->assertSame($full, $docs->get($id));
-        $this->assertCount(200, $docs->history($id));
-        $this->assertSame(1, $this->container['db']->table('primer_attachments')->count());
+        $rows = $this->storedRows($result['doc_id']);
+        $this->assertCount(201, $rows);
+        $this->assertSame(array_sum(array_map('strlen', $expected)),
+            array_sum(array_map('strlen', array_column($rows, 'body'))));
+        foreach ($rows as $index => $row) {
+            $this->assertSame($expected[$index], $row['body']);
+            $this->assertSame(hash('sha256', $expected[$index]), $row['hash']);
+        }
+    }
+
+    private function storedRows(int $id): array
+    {
+        return $this->container['db']->table('primer_revisions')->eq('doc_id', $id)->asc('number')->findAll();
     }
 
     public function testProjectQuotaCountsAllStoredRevisionBytesAndIsIsolatedPerUser(): void
@@ -138,16 +140,15 @@ class NoteModelTest extends Base
         $id = $notes->append('project', $this->project, $body, 0, $bot)['doc_id'];
         $notes->append('project', $this->project, $body, 1, $bot);
         $current = $docs->get($id);
-        $storedBytes = strlen($docs->get($id, 1)['revision']['body']) + strlen($current['revision']['body']);
         $headingBytes = strlen('### '.gmdate('c', self::NOW)." — bot\n\n");
-        $remaining = 1024 - $storedBytes - $headingBytes;
+        $remaining = 1024 - 2 * (strlen($body) + $headingBytes) - $headingBytes;
         $lane = $this->swimlanes['Design'];
 
         try {
             $notes->append('swimlane', $lane, str_repeat('x', $remaining + 1), 0, $bot);
             $this->fail('An append exceeded the project notes quota.');
         } catch (InvalidArgumentException $error) {
-            $this->assertSame('notes are full; ask a member to promote or remove them', $error->getMessage());
+            $this->assertSame('notes are full; ask a project manager to remove old notes', $error->getMessage());
         }
 
         $this->assertSame($current, $docs->get($id));

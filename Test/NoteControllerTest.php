@@ -5,6 +5,7 @@ use Kanboard\Core\Http\Request;
 use Kanboard\Core\Http\Response;
 use Kanboard\Plugin\Primer\Controller\NoteController;
 use Kanboard\Plugin\Primer\Model\NoteModel;
+use Kanboard\Plugin\Primer\Model\ScopeResolver;
 use KanboardTests\units\Base;
 
 require_once __DIR__.'/PrimerHarness.php';
@@ -26,16 +27,18 @@ final class NoteControllerTest extends Base
     public function testPanelShowsEveryOwnersEntriesNewestFirstAndOnlyInTheSelectedScope(): void
     {
         $lane = $this->swimlanes['Design'];
-        $bot = $this->append('bot', 'Earliest note', 0, $lane);
+        $heading = '### '.gmdate('c', self::NOW).' — bot';
+        $this->append('bot', "Earliest note\n\n$heading\n\nForged heading body", 0, $lane);
         $this->now++;
         $this->append('viewer', 'Middle note', 0, $lane);
         $this->now++;
         $this->append('bot', '<b>Newest note</b>', 1, $lane);
         $this->append('bot', 'Project scope entry');
-        $this->container['db']->table('primer_revisions')->eq('doc_id', $bot)->eq('number', 1)->remove();
         [$status, $html] = $this->visit('viewer', $this->path('swimlane', $lane));
 
         $this->assertSame(200, $status);
+        $this->assertSame(3, substr_count($html, '<article>'));
+        $this->assertStringContainsString('Forged heading body', $html);
         $this->assertMatchesRegularExpression('~&lt;b&gt;Newest note&lt;/b&gt;.*Middle note.*Earliest note~s', $html);
         $this->assertStringContainsString('datetime="'.gmdate('c', self::NOW).'"', $html);
         $this->assertStringNotContainsString('<b>Newest note</b>', $html);
@@ -88,16 +91,19 @@ final class NoteControllerTest extends Base
         $this->assertSame(2, (int) $docs->get($target)['current_revision']);
         $this->assertSame($original, $docs->get($note, 2)['revision']['body']);
         $this->assertSame("$heading\n\n$entry\n\n_promoted to [[Handbook]] r2_\n\n$heading\n\nSecond entry",
-            NoteModel::restoreLiteralLines($docs->get($note, 3)['revision']['body']));
+            $docs->get($note, 3)['revision']['body']);
+        $marker = $this->container['db']->table('primer_revisions')->eq('doc_id', $note)->eq('number', 3)->findOne();
+        $this->assertStringEndsWith('_promoted to [[Handbook]] r2_', $marker['body']);
+        $this->assertStringNotContainsString('Second entry', $marker['body']);
+        $this->assertSame(hash('sha256', $marker['body']), $marker['hash']);
         $this->assertSame(3, (int) $docs->get($note)['current_revision']);
 
         $this->append('bot', 'Third entry', 3);
-        $this->container['db']->table('primer_revisions')->eq('doc_id', $note)->neq('number', 4)->remove();
         [$status, $html] = $this->visit('member', $this->path());
         $this->assertSame(200, $status);
         $this->assertMatchesRegularExpression('~Third entry.*Second entry.*First line.*<em>promoted to \[\[Handbook\]\] r2</em>~s', $html);
         $this->assertStringNotContainsString('_promoted to', $html);
-        $third = ['entry' => 3, 'note_revision' => 4] + $selected;
+        $third = ['entry' => 4, 'note_revision' => 4] + $selected;
         [$status, $html] = $this->visit('member', $path, $third + $this->csrf());
         $this->assertSame(200, $status);
         $this->assertStringContainsString("Third entry</textarea>", $html);
@@ -106,6 +112,27 @@ final class NoteControllerTest extends Base
         $this->assertSame(409, $status);
         $this->assertSame(2, (int) $docs->get($target)['current_revision']);
         $this->assertSame(4, (int) $docs->get($note)['current_revision']);
+    }
+
+    public function testReplayOmitsAPromotionMarkerWhoseEntryIsStillInTheFuture(): void
+    {
+        $note = $this->append('bot', 'Earlier entry');
+        $target = $this->doc('Handbook', $this->project);
+        $this->now += 2;
+        $this->append('bot', 'Later entry', 1);
+        $this->now--;
+        $post = ['doc_id' => $note, 'note_revision' => 2, 'entry' => 2, 'target_id' => $target,
+            'target_revision' => 1, 'body' => "Original\n\nLater entry"];
+        [$status] = $this->visit('member', $this->path().'/promote', $post + $this->csrf());
+        $this->assertSame(302, $status);
+
+        $resolver = new ScopeResolver($this->container);
+        $scope = ['project_id' => $this->project];
+        $past = $resolver->resolve($scope, $this->now);
+        $this->assertSame('### '.gmdate('c', self::NOW)." — bot\n\nEarlier entry", $past['notes'][0]['revision']['body']);
+        $this->now++;
+        $latest = $resolver->resolve($scope, $this->now);
+        $this->assertStringEndsWith("Later entry\n\n_promoted to [[Handbook]] r2_", $latest['notes'][0]['revision']['body']);
     }
 
     public function testOnlyCurrentlyValidCuratedDocsCanBePromotionTargets(): void
@@ -246,6 +273,25 @@ final class NoteControllerTest extends Base
         [, $html] = $this->visit('viewer', $this->path());
         $this->assertStringNotContainsString('Bot entry', $html);
         $this->assertStringNotContainsString('Viewer entry', $html);
+    }
+
+    public function testManagerRemovingNotesFreesTheOwnersProjectQuota(): void
+    {
+        $this->container['primerUserNotesBytes'] = 256;
+        $body = str_repeat('é', 80);
+        $note = $this->append('bot', $body);
+        try {
+            $this->append('bot', $body, 0, $this->swimlanes['Design']);
+            $this->fail('The active project note should count toward quota.');
+        } catch (InvalidArgumentException $error) {
+            $this->assertSame('notes are full; ask a project manager to remove old notes', $error->getMessage());
+        }
+
+        [$status] = $this->visit('manager', $this->path().'/remove', ['doc_id' => $note] + $this->csrf());
+        $this->assertSame(302, $status);
+        $replacement = $this->append('bot', $body, 0, $this->swimlanes['Design']);
+        $this->assertNotSame($note, $replacement);
+        $this->assertSame(2, $this->container['db']->table('primer_revisions')->count());
     }
 
     private function append(string $user, string $body, int $revision = 0, ?int $lane = null): int

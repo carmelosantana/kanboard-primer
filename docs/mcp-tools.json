@@ -22,6 +22,7 @@
                 {
                     "name": "doc",
                     "procedure": "contextDocGet",
+                    "description": "For notes, hash is the SHA-256 of the rebuilt body through the requested revision, excluding the unverified header.",
                     "params": {
                         "required": [],
                         "optional": ["doc_id", "project_id", "title", "revision"]
@@ -55,13 +56,13 @@
             "actions": [
                 {
                     "name": "note_append",
-                    "description": "Append up to 64 KiB (65,536 bytes) of entry text. Limits are 1 MiB and 200 revisions per notes document and 64 MiB of stored revision bodies per user per project, including Primer's formatting. Exceeding any size, revision count, or storage quota limit returns -32602 with the reason in data.",
+                    "description": "Append up to 64 KiB (65,536 bytes) of entry text. Limits are 1 MiB of stored entries per notes document and 64 MiB per user per project across active notes documents, including Primer's formatting. If notes are full, ask a project manager to remove old notes to free project quota. Exceeding a size limit returns -32602 with the reason in data.",
                     "procedure": "contextNoteAppend",
                     "params": {
                         "required": ["scope_type", "scope_id", "body"],
                         "optional": ["expected_revision"]
                     },
-                    "errors": [-32002, -32003]
+                    "errors": [-32002, -32003, -32602]
                 }
             ]
         }

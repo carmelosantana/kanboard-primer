@@ -12,6 +12,7 @@ class ScopeResolver extends Base
 
     /**
      * Returns ordered docs and notes as {doc, revision, layer} entries.
+     * Note revisions include an entry_count for the cutoff.
      * Replaced entries contain the suppressed doc with its revision and layer,
      * and the replacing doc's metadata under "by".
      */
@@ -54,6 +55,7 @@ class ScopeResolver extends Base
         $statement->execute($params);
 
         $docs = $this->primerDocModel;
+        $notes = new NoteModel($this->container);
         $attachments = new AttachmentModel($this->container);
         $entries = [];
         foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $doc) {
@@ -67,9 +69,14 @@ class ScopeResolver extends Base
             }
 
             $revision = $docs->revisionAt((int) $doc['id'], $at);
-            if ($revision !== null) {
-                $entries[$doc['id']] = ['doc' => $doc, 'revision' => $revision, 'layer' => $layer];
+            if ($revision === null) {
+                continue;
             }
+
+            if ($doc['kind'] === 'notes') {
+                $revision = $notes->rebuildRevision($revision, $at);
+            }
+            $entries[$doc['id']] = ['doc' => $doc, 'revision' => $revision, 'layer' => $layer];
         }
 
         uasort($entries, static fn (array $a, array $b): int =>

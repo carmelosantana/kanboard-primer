@@ -116,7 +116,7 @@ final class PrimerApiModel extends Base
             'hash' => $revision['hash'],
             'frontmatter' => (new Porter($this->container))->frontmatter($doc, $attachments->liveAt($docId, ($this->primerClock)())),
             'body' => $doc['kind'] === 'notes'
-                ? NoteModel::UNVERIFIED_HEADER."\n\n".NoteModel::restoreLiteralLines($revision['body'])
+                ? NoteModel::UNVERIFIED_HEADER."\n\n".$revision['body']
                 : $revision['body'],
         ];
     }
