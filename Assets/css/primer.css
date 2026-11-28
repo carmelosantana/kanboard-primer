@@ -61,3 +61,12 @@
         grid-template-columns: minmax(0, 1fr);
     }
 }
+
+.primer-promotion {
+    display: inline-block;
+    margin: 0.25rem 0;
+    padding: 0.1rem 0.5rem;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    font-size: 0.85em;
+}

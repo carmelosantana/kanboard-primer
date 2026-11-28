@@ -59,6 +59,12 @@ test('compares revisions just under the cell limit', () => {
     assert.equal(DIFF_MAX_CELLS, 4_000_000);
 });
 
+test('compares revisions exactly at the cell limit', () => {
+    const diff = lineDiff(repeatedLines('old', 1_999), repeatedLines('new', 1_999));
+    assert.ok(diff !== null, 'a comparison of exactly DIFF_MAX_CELLS cells should diff');
+    assert.equal(diff.length, 3_998);
+});
+
 test('skips an oversized comparison in well under a second', () => {
     const before = repeatedLines('old', 1_999);
     const after = repeatedLines('new', 2_001);

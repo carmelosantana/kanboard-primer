@@ -77,6 +77,21 @@ final class NoteControllerTest extends Base
         $this->assertStringNotContainsString('class="primer-promotion"', $html);
     }
 
+    public function testPromotionBadgeEscapesTheCuratedTitle(): void
+    {
+        $note = $this->append('bot', 'Entry to promote');
+        $target = $this->doc('<i>R&D "x"</i>', $this->project);
+        $scope = ['project_id' => $this->project, 'scope_type' => 'project', 'scope_id' => $this->project];
+        (new NoteModel($this->container))->promote($scope,
+            ['doc_id' => $note, 'entry' => 1, 'target_id' => $target, 'note_revision' => 1],
+            1, 'Promoted body', $this->users['member']);
+
+        [$status, $html] = $this->visit('member', $this->path());
+        $this->assertSame(200, $status);
+        $this->assertStringContainsString('Promoted to &lt;i&gt;R&amp;D &quot;x&quot;&lt;/i&gt; (revision 2)', $html);
+        $this->assertStringNotContainsString('<i>R&D', $html);
+    }
+
     public function testPromoteRequiresPermissionCsrfAndCreatesBothImmutableRevisions(): void
     {
         $heading = '### '.gmdate('c', self::NOW).' — bot';

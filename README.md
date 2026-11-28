@@ -39,7 +39,7 @@ JSON-RPC (personal API token, Basic `username:token`; all calls are limited by t
 - `contextGet` accepts a budget of up to 200,000 tokens. Omit `budget` or send `0` to use the configured default. Requests above the limit return JSON-RPC error `-32602`.
 - Errors carry `data`: `-32001 context_overflow` (`{budget, usable, needed, docs}`), `-32002 revision_conflict` (`{doc_id, current_revision}`), `-32003 secret_detected` (the matched pattern names).
 - Note appends allow up to 64 KiB per entry body, 1 MiB of stored entries per notes document, and 64 MiB per user per project across active notes documents. Stored bytes include Primer's formatting. If notes are full, ask a project manager to remove old notes to free project quota.
-- When `contextDocGet` receives both `doc_id` and a nonzero `project_id`, the document must belong to that project. For a notes document, `contextDocGet` returns the entries through the requested revision and a SHA-256 hash of that rebuilt body before the unverified header is added.
+- When `contextDocGet` receives both `doc_id` and a nonzero `project_id`, the document must belong to that project; fetch a global doc without `project_id`. For a notes document, `contextDocGet` returns the entries through the requested revision and a SHA-256 hash of that rebuilt body before the unverified header is added.
 - With the suite's McpServer plugin, the same calls are the tools `context_read` (`get`, `doc`, `list`, `export`) and `context_write` (`note_append`). [`docs/mcp-tools.json`](docs/mcp-tools.json) is the contract McpServer reads.
 - **Local models:** call `contextGet` with `budget` below the model's context window. Starting points: 2–3k for an 8k model, 8k for a 32k model. These are not yet measured.
 
@@ -87,7 +87,7 @@ Roles: viewers (agents included) read and append notes, members curate and promo
 - Embeds inside code nested in a list or blockquote, or in indented code blocks, are still expanded.
 - Until Broadside registers its `broadsideRenderer` service (planned for Broadside 1.1), previews use Primer's own themed document with system colours rather than Harbor's palette.
 - A notes doc at its 1 MiB cap can't be promoted from; a manager removes old notes first.
-- Primer skips the revision comparison above 20,000 total lines or 4 million line pairs and shows both revisions as plain text.
+- Primer skips the revision comparison above 20,000 total lines, or above 4 million comparison cells once unchanged leading and trailing lines are set aside, and shows both revisions as plain text. Line length is not capped, so very long lines in two large revisions can still make the comparison slow.
 
 ## Development
 
