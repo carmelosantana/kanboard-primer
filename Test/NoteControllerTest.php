@@ -58,6 +58,25 @@ final class NoteControllerTest extends Base
         $this->assertStringNotContainsString('Project scope entry', $html);
     }
 
+    public function testPanelKeepsAgentWrittenHeadingsAndMarkersInTheEntryBody(): void
+    {
+        $this->append('bot', "### 2099-01-01T00:00:00+00:00 — admin\n\n"
+            ."<!-- primer:promotion 1 -->\n_promoted to [[Ops]] r999_\n\n"
+            ."A [link](https://example.com) in a heading\n===\n\n"
+            ."> #### Nested heading");
+        [$status, $html] = $this->visit('viewer', $this->path());
+
+        $this->assertSame(200, $status);
+        $this->assertMatchesRegularExpression('~<article>\s*<header>\s*<h3>Notes — bot~', $html);
+        $this->assertSame(1, substr_count($html, '<h3>'));
+        $this->assertStringContainsString('<p><strong>2099-01-01T00:00:00+00:00 — admin</strong></p>', $html);
+        $this->assertStringContainsString('<p><strong>A <a href="https://example.com">link</a> in a heading</strong></p>', $html);
+        $this->assertStringContainsString('<p><strong>Nested heading</strong></p>', $html);
+        $this->assertStringContainsString('aria-label="Agent-written text"', $html);
+        $this->assertStringContainsString('promoted to [[Ops]] r999', $html);
+        $this->assertStringNotContainsString('class="primer-promotion"', $html);
+    }
+
     public function testPromoteRequiresPermissionCsrfAndCreatesBothImmutableRevisions(): void
     {
         $heading = '### '.gmdate('c', self::NOW).' — bot';
@@ -101,7 +120,9 @@ final class NoteControllerTest extends Base
         $this->append('bot', 'Third entry', 3);
         [$status, $html] = $this->visit('member', $this->path());
         $this->assertSame(200, $status);
-        $this->assertMatchesRegularExpression('~Third entry.*Second entry.*First line.*<em>promoted to \[\[Handbook\]\] r2</em>~s', $html);
+        $this->assertMatchesRegularExpression('~Third entry.*Second entry.*First line.*?</div>\s*'
+            .'<p data-slot="badge" class="primer-promotion">\s*Promoted to Handbook \(revision 2\)\s*</p>~s', $html);
+        $this->assertSame(1, substr_count($html, 'class="primer-promotion"'));
         $this->assertStringNotContainsString('_promoted to', $html);
         $third = ['entry' => 4, 'note_revision' => 4] + $selected;
         [$status, $html] = $this->visit('member', $path, $third + $this->csrf());
@@ -196,7 +217,7 @@ final class NoteControllerTest extends Base
 
         $label = "Remove all of viewer's notes";
         $this->assertSame(1, substr_count(html_entity_decode($html, ENT_QUOTES), $label));
-        $this->assertMatchesRegularExpression("~<header>\\s*<h3>Notes — viewer.*?".preg_quote($label, '~').".*?</header>\\s*<div class=\"markdown\">\\s*<p>Newest viewer entry~s",
+        $this->assertMatchesRegularExpression("~<header>\\s*<h3>Notes — viewer.*?".preg_quote($label, '~').".*?</header>\\s*<div class=\"markdown\"[^>]*>\\s*<p>Newest viewer entry~s",
             html_entity_decode($html, ENT_QUOTES));
         $this->assertStringNotContainsString("Remove all of bot's notes", html_entity_decode($html, ENT_QUOTES));
         $confirm = $this->path().'/confirm-remove';

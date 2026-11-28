@@ -93,7 +93,12 @@
                 <?php $shown[$note['id']] = true ?>
             <?php endif ?>
         </header>
-        <div class="markdown"><?= $entry['html'] ?></div>
+        <div class="markdown" role="group" aria-label="<?= $this->text->e(t('Agent-written text')) ?>"><?= $entry['html'] ?></div>
+        <?php foreach ($entry['promotions'] as $promotion): ?>
+            <p data-slot="badge" class="primer-promotion">
+                <?= t('Promoted to %s (revision %d)', $promotion['title'], $promotion['revision']) ?>
+            </p>
+        <?php endforeach ?>
         <?php if ($targets !== []): ?>
             <form method="post" action="<?= $promoteUrl ?>">
                 <?= $this->form->csrf() ?>

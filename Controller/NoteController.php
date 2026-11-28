@@ -165,7 +165,8 @@ final class NoteController extends BaseController
                 $entries[] = $entry + [
                     'number' => $number,
                     'note' => $note,
-                    'html' => $markdown->text($entry['text']).$markdown->text($entry['markers']),
+                    'html' => preg_replace(['~<h[1-6]>~', '~</h[1-6]>~'],
+                        ['<p><strong>', '</strong></p>'], $markdown->text($entry['text'])),
                 ];
             }
         }

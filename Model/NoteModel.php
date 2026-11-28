@@ -110,11 +110,17 @@ final class NoteModel extends Base
         $entries = [];
         foreach ($this->groupPromotions($rows) as $number => $row) {
             $parts = explode("\n\n", $row['body'], 2);
+            $promotions = [];
+            foreach ($row['markers'] as $marker) {
+                if (preg_match('/\A_promoted to \[\[(.*)\]\] r([0-9]+)_\z/s', $marker, $match) === 1) {
+                    $promotions[] = ['title' => $match[1], 'revision' => (int) $match[2]];
+                }
+            }
             $entries[$number] = [
                 'id' => $note['id'].'-'.$number,
                 'created_at' => (int) $row['created_at'],
                 'text' => $parts[1] ?? $parts[0],
-                'markers' => implode("\n\n", $row['markers']),
+                'promotions' => $promotions,
             ];
         }
 
