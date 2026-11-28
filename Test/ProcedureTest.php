@@ -158,6 +158,43 @@ class ProcedureTest extends Base
         }
     }
 
+    public function testContextGetRejectsBudgetsAboveTheMaximumBeforeCallingProviders(): void
+    {
+        $applies = 0;
+        $renders = 0;
+        $this->container['hook']->on('primer:providers', static function () use (&$applies, &$renders): array {
+            return [[
+                'id' => 'test:budget',
+                'title' => 'Budget test',
+                'description' => 'Checks the budget boundary',
+                'tier' => 'always',
+                'layer' => 'project',
+                'applies' => static function () use (&$applies): bool {
+                    $applies++;
+                    return true;
+                },
+                'render' => static function () use (&$renders): string {
+                    $renders++;
+                    return 'Provider content.';
+                },
+            ]];
+        });
+        $scope = ['project_id' => $this->project];
+
+        $bundle = $this->call('contextGet', $scope + ['budget' => 200000]);
+        $this->assertSame(200000, $bundle['budget']);
+        $this->assertSame([1, 1], [$applies, $renders]);
+
+        $error = $this->rpcError('contextGet', $scope + ['budget' => 200001]);
+        $this->assertSame(-32602, $error['code']);
+        $this->assertSame('budget must be at most 200000', $error['data']);
+        $this->assertSame([1, 1], [$applies, $renders]);
+
+        $error = $this->rpcError('contextGet', ['budget' => 200001]);
+        $this->assertSame(-32602, $error['code']);
+        $this->assertSame('budget must be at most 200000', $error['data']);
+    }
+
     public function testContextGetExpandsEmbedsThroughRegisteredListeners(): void
     {
         $this->doc('Runbook', body: 'See ![[artifact:12@3]].', tier: 'always');

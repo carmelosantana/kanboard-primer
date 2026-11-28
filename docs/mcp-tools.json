@@ -12,7 +12,7 @@
                 {
                     "name": "get",
                     "procedure": "contextGet",
-                    "description": "as_of: past time, ISO 8601 or Unix seconds; omitted, null, 0 or empty = now",
+                    "description": "The maximum budget is 200,000 tokens. Omit budget or pass null or 0 to use the configured default. Pass as_of as a past ISO 8601 time or Unix seconds. Omit as_of or pass null, 0 or an empty string to use the current time.",
                     "params": {
                         "required": [],
                         "optional": ["project_id", "swimlane_id", "task_id", "budget", "as_of"]

@@ -40,7 +40,7 @@
     <?= $this->form->csrf() ?>
     <?= $this->form->label(t('Default token budget'), 'primer_default_budget') ?>
     <input type="number" id="form-primer_default_budget" name="primer_default_budget" value="<?= (int) $budget ?>"
-           min="1000" max="200000" step="1" required>
+           min="1000" max="<?= (int) $maxBudget ?>" step="1" required>
     <button type="submit" class="btn btn-blue"><?= t('Save') ?></button>
 </form>
 

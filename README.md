@@ -36,6 +36,7 @@ JSON-RPC (personal API token, Basic `username:token`; all calls are limited by t
 | `contextExport` | `project_id` | `{files: [{path, content}]}` |
 
 - Optional parameters may be omitted or sent as `null`. `as_of` is a past time (ISO 8601 or Unix seconds); omitted, `null`, `0` or empty means now.
+- `contextGet` accepts a budget of up to 200,000 tokens. Omit `budget` or send `0` to use the configured default. Requests above the limit return JSON-RPC error `-32602`.
 - Errors carry `data`: `-32001 context_overflow` (`{budget, usable, needed, docs}`), `-32002 revision_conflict` (`{doc_id, current_revision}`), `-32003 secret_detected` (the matched pattern names).
 - Note appends allow up to 64 KiB per entry body, 1 MiB of stored entries per notes document, and 64 MiB per user per project across active notes documents. Stored bytes include Primer's formatting. If notes are full, ask a project manager to remove old notes to free project quota.
 - For a notes document, `contextDocGet` returns the entries through the requested revision and a SHA-256 hash of that rebuilt body before the unverified header is added.

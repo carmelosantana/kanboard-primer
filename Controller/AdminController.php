@@ -27,10 +27,10 @@ final class AdminController extends BaseController
         if ($this->request->isPost()) {
             $this->checkCSRFForm();
             $submitted = filter_var($this->request->getRawValue(self::BUDGET_KEY), FILTER_VALIDATE_INT,
-                ['options' => ['min_range' => 1000, 'max_range' => 200000]]);
+                ['options' => ['min_range' => 1000, 'max_range' => PrimerApiModel::MAX_BUDGET]]);
             if ($submitted === false) {
                 $status = 400;
-                $error = t('Enter an integer between 1000 and 200000.');
+                $error = t('Enter an integer between 1000 and %d.', PrimerApiModel::MAX_BUDGET);
             } elseif (!$this->configModel->save([self::BUDGET_KEY => (string) $submitted])) {
                 $status = 500;
                 $error = t('Could not save the default budget.');
@@ -45,6 +45,7 @@ final class AdminController extends BaseController
         $this->renderSettings([
             'docs' => $this->globalDocs(),
             'budget' => $budget,
+            'maxBudget' => PrimerApiModel::MAX_BUDGET,
             'warnings' => $warnings,
             'error' => $error,
         ], $status);

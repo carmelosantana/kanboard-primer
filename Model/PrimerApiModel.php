@@ -11,9 +11,16 @@ use Kanboard\Core\Base;
 
 final class PrimerApiModel extends Base
 {
+    public const MAX_BUDGET = 200000;
+
     public function bundle(mixed $projectId, mixed $swimlaneId, mixed $taskId, mixed $budget, mixed $asOf): array
     {
         $userId = $this->requireUser();
+        $budget = $this->integer($budget ?? 0, 'budget') ?: (int) $this->configModel->get('primer_default_budget', 8000);
+        if ($budget > self::MAX_BUDGET) {
+            throw new InvalidArgumentException('budget must be at most '.self::MAX_BUDGET);
+        }
+
         $projectId = $this->integer($projectId ?? 0, 'project_id');
         $swimlaneId = $this->integer($swimlaneId ?? 0, 'swimlane_id');
         $taskId = $this->integer($taskId ?? 0, 'task_id');
@@ -51,7 +58,6 @@ final class PrimerApiModel extends Base
             $scope['swimlane_id'] = $swimlaneId;
         }
 
-        $budget = $this->integer($budget ?? 0, 'budget') ?: (int) $this->configModel->get('primer_default_budget', 8000);
         $asOf = $this->timestamp($asOf);
         $now = ($this->primerClock)();
         if ($asOf !== null && ($asOf < 0 || $asOf > $now)) {
