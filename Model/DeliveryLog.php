@@ -9,6 +9,12 @@ use Throwable;
 
 class DeliveryLog extends Base
 {
+    /** Deepest offset a paged read may ask for; narrow with filters beyond it. */
+    public const MAX_OFFSET = 10000;
+    /** Rows one JSONL export writes before its truncation marker. */
+    public const EXPORT_MAX_ROWS = 10000;
+    private const STREAM_BATCH = 500;
+
     public function record(
         array $scope,
         int $userId,
@@ -40,7 +46,7 @@ class DeliveryLog extends Base
                 $pdo->exec('UPDATE primer_deliveries SET count = count WHERE 1 = 0');
             }
             $now = ($this->primerClock)();
-            $latest = $this->latestDelivery($projectId, $swimlaneId, $taskId, $userId, $asOf);
+            $latest = $this->latestDelivery($projectId, $swimlaneId, $taskId, $userId, $asOf, $budget);
             $count = 0;
             if ($latest !== false && $latest['outcome'] === $outcome && $latest['markdown_hash'] === $hash) {
                 $id = $latest['id'];
@@ -79,7 +85,11 @@ class DeliveryLog extends Base
             if ($pdo?->inTransaction()) {
                 $pdo->rollBack();
             }
-            $this->logger->warning('Primer: delivery log write failed ('.$error::class.") project $projectId task ".($taskId ?? 0));
+            try {
+                $this->logger->warning('Primer: delivery log write failed ('.$error::class.") project $projectId task ".($taskId ?? 0));
+            } catch (Throwable) {
+                // Deliver-and-warn: a failing logger never fails the delivery.
+            }
         }
     }
 
@@ -116,6 +126,40 @@ class DeliveryLog extends Base
 
     public function query(int $projectId, array $filters, int $limit, int $offset): array
     {
+        [$conditions, $params] = $this->conditions($projectId, $filters);
+        $where = implode(' AND ', $conditions);
+        $total = (int) $this->execute("SELECT COUNT(*) FROM primer_deliveries d WHERE $where", $params)->fetchColumn();
+
+        return ['deliveries' => $this->fetchPage($where, $params, $limit, $offset), 'total' => $total];
+    }
+
+    /**
+     * Newest first, keyset-paged on (last_seen, id): no COUNT and no OFFSET, at most $maxRows rows.
+     */
+    public function stream(int $projectId, array $filters, int $maxRows): \Generator
+    {
+        $cursor = null;
+        while ($maxRows > 0) {
+            [$conditions, $params] = $this->conditions($projectId, $filters);
+            if ($cursor !== null) {
+                $conditions[] = '(d.last_seen < ? OR (d.last_seen = ? AND d.id < ?))';
+                array_push($params, $cursor[0], $cursor[0], $cursor[1]);
+            }
+            $batch = $this->fetchPage(implode(' AND ', $conditions), $params, min(self::STREAM_BATCH, $maxRows), 0);
+            foreach ($batch as $delivery) {
+                yield $delivery;
+            }
+            $maxRows -= count($batch);
+            if (count($batch) < self::STREAM_BATCH) {
+                return;
+            }
+            $last = end($batch);
+            $cursor = [$last['last_seen'], $last['id']];
+        }
+    }
+
+    private function conditions(int $projectId, array $filters): array
+    {
         $conditions = ['d.project_id = ?'];
         $params = [$projectId];
         foreach (['task_id' => 'd.task_id = ?', 'user_id' => 'd.user_id = ?',
@@ -125,8 +169,12 @@ class DeliveryLog extends Base
                 $params[] = $filters[$filter];
             }
         }
-        $where = implode(' AND ', $conditions);
-        $total = (int) $this->execute("SELECT COUNT(*) FROM primer_deliveries d WHERE $where", $params)->fetchColumn();
+
+        return [$conditions, $params];
+    }
+
+    private function fetchPage(string $where, array $params, int $limit, int $offset): array
+    {
         $deliveries = $this->execute("SELECT d.*, u.username FROM primer_deliveries d
             LEFT JOIN users u ON u.id = d.user_id WHERE $where
             ORDER BY d.last_seen DESC, d.id DESC LIMIT $limit OFFSET $offset", $params)->fetchAll(PDO::FETCH_ASSOC);
@@ -141,18 +189,19 @@ class DeliveryLog extends Base
         }
         unset($delivery);
 
-        return ['deliveries' => $deliveries, 'total' => $total];
+        return $deliveries;
     }
 
     protected function emit(array $summary): void
     {
     }
 
-    private function latestDelivery(int $projectId, ?int $swimlaneId, ?int $taskId, int $userId, ?int $asOf): array|false
+    private function latestDelivery(int $projectId, ?int $swimlaneId, ?int $taskId, int $userId, ?int $asOf, int $budget): array|false
     {
-        $conditions = ['project_id = ?', 'user_id = ?', $asOf === null ? 'as_of IS NULL' : 'as_of IS NOT NULL'];
-        $params = [$projectId, $userId];
-        foreach (['swimlane_id' => $swimlaneId, 'task_id' => $taskId] as $column => $id) {
+        // The repeat key: user, scope, budget and the exact replay time (null for live).
+        $conditions = ['project_id = ?', 'user_id = ?', 'budget = ?'];
+        $params = [$projectId, $userId, $budget];
+        foreach (['swimlane_id' => $swimlaneId, 'task_id' => $taskId, 'as_of' => $asOf] as $column => $id) {
             if ($id === null) {
                 $conditions[] = "$column IS NULL";
             } else {

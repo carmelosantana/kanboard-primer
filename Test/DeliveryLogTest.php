@@ -105,11 +105,33 @@ class DeliveryLogTest extends Base
         $this->assertCount(7, $rows);
         $this->assertSame([hash('sha256', $result['markdown'])], array_values(array_unique(array_column($rows, 'markdown_hash'))));
 
-        $this->record($result, asOf: self::NOW - 120);
+        $this->record($result, asOf: self::NOW - 60);
         $rows = $this->rows('primer_deliveries');
         $this->assertCount(7, $rows);
         $this->assertSame(2, (int) $rows[5]['count']);
         $this->assertSame(self::NOW - 60, (int) $rows[5]['as_of']);
+    }
+
+    public function testCollapseKeyIncludesBudgetAndExactAsOf(): void
+    {
+        $result = $this->bundle('Same');
+        $scope = ['project_id' => $this->project, 'task_id' => 21];
+        foreach ([[null, 500], [null, 800], [self::NOW - 60, 500], [self::NOW - 120, 500], [self::NOW - 60, 800]] as [$asOf, $budget]) {
+            $this->log->record($scope, $this->users['member'], $asOf, $budget, $result, null, 40);
+        }
+
+        $rows = $this->rows('primer_deliveries');
+        $this->assertCount(5, $rows);
+        $this->assertSame([500, 800, 500, 500, 800], array_map('intval', array_column($rows, 'budget')));
+        $this->assertSame([null, null, self::NOW - 60, self::NOW - 120, self::NOW - 60],
+            array_map(static fn ($v) => $v === null ? null : (int) $v, array_column($rows, 'as_of')));
+
+        // A repeat of an older key still collapses into its own row.
+        $this->log->record($scope, $this->users['member'], self::NOW - 60, 500, $result, null, 40);
+        $this->log->record($scope, $this->users['member'], null, 500, $result, null, 40);
+        $rows = $this->rows('primer_deliveries');
+        $this->assertCount(5, $rows);
+        $this->assertSame([2, 1, 2, 1, 1], array_map('intval', array_column($rows, 'count')));
     }
 
     public function testOverflowRecordsNeededAndUsable(): void
@@ -272,6 +294,47 @@ class DeliveryLogTest extends Base
         } finally {
             $pdo->exec('ALTER TABLE primer_deliveries_unavailable RENAME TO primer_deliveries');
         }
+    }
+
+    public function testThrowingWarningLoggerIsSwallowed(): void
+    {
+        $logger = $this->getMockBuilder(Psr\Log\AbstractLogger::class)
+            ->addMethods(['getLevel'])->onlyMethods(['log'])->getMock();
+        $logger->method('getLevel')->willReturn(Psr\Log\LogLevel::WARNING);
+        $logger->expects($this->once())->method('log')->willThrowException(new RuntimeException('log sink down'));
+        $this->container['logger']->setLogger($logger);
+        $pdo = $this->container['db']->getConnection();
+        $pdo->exec('ALTER TABLE primer_deliveries RENAME TO primer_deliveries_unavailable');
+        try {
+            $this->record($this->bundle('Current'));
+            $this->assertFalse($pdo->inTransaction());
+        } finally {
+            $pdo->exec('ALTER TABLE primer_deliveries_unavailable RENAME TO primer_deliveries');
+        }
+    }
+
+    public function testStreamWalksKeysetNewestFirstWithinLimit(): void
+    {
+        $result = $this->bundle('Same');
+        for ($i = 0; $i < 1001; $i++) {
+            // Same last_seen for most rows forces the id tie-break across batches.
+            if ($i % 400 === 0) {
+                $this->now++;
+            }
+            $this->log->record(['project_id' => $this->project, 'task_id' => 21], $this->users['member'], null, 500,
+                ['markdown' => "Run $i"], null, 40);
+        }
+        $this->log->record(['project_id' => $this->otherProject, 'task_id' => 21], $this->users['member'], null, 500, $result, null, 40);
+
+        $expected = [];
+        foreach ([0, 500, 1000] as $offset) {
+            $expected = array_merge($expected, $this->log->query($this->project, [], 500, $offset)['deliveries']);
+        }
+        $this->assertCount(1001, $expected);
+        $this->assertSame($expected, iterator_to_array($this->log->stream($this->project, [], 5000), false));
+        $this->assertSame(array_slice($expected, 0, 501), iterator_to_array($this->log->stream($this->project, [], 501), false));
+        $filtered = iterator_to_array($this->log->stream($this->project, ['since' => self::NOW + 3], 5000), false);
+        $this->assertSame(array_values(array_filter($expected, fn ($d) => $d['last_seen'] >= self::NOW + 3)), $filtered);
     }
 
     public function testQueryFiltersAndOrders(): void
