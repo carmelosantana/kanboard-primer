@@ -25,6 +25,7 @@ final class AdminController extends BaseController
         $budget = $this->configModel->get(self::BUDGET_KEY, 8000);
         $retention = $this->configModel->get(self::RETENTION_KEY, 180);
         $error = '';
+        $fieldErrors = [];
         $status = 200;
         if ($this->request->isPost()) {
             $this->checkCSRFForm();
@@ -33,11 +34,13 @@ final class AdminController extends BaseController
             $submittedRetention = filter_var($this->request->getRawValue(self::RETENTION_KEY) ?? $retention,
                 FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
             if ($submitted === false) {
+                $fieldErrors[self::BUDGET_KEY] = t('Enter an integer between 1000 and %d.', PrimerApiModel::MAX_BUDGET);
+            }
+            if ($submittedRetention === false) {
+                $fieldErrors[self::RETENTION_KEY] = t('Enter a nonnegative integer for delivery log retention.');
+            }
+            if ($fieldErrors !== []) {
                 $status = 400;
-                $error = t('Enter an integer between 1000 and %d.', PrimerApiModel::MAX_BUDGET);
-            } elseif ($submittedRetention === false) {
-                $status = 400;
-                $error = t('Enter a nonnegative integer for delivery log retention.');
             } elseif (!$this->configModel->save([
                 self::BUDGET_KEY => (string) $submitted,
                 self::RETENTION_KEY => (string) $submittedRetention,
@@ -59,6 +62,7 @@ final class AdminController extends BaseController
             'retention' => $retention,
             'warnings' => $warnings,
             'error' => $error,
+            'fieldErrors' => $fieldErrors,
         ], $status);
     }
 

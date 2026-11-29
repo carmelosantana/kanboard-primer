@@ -21,8 +21,7 @@ final class SettingsContractTest extends Base
 
     public function testAdminRendersTheSettingsContract(): void
     {
-        $admin = $this->container['userModel']->create(['username' => 'site-admin', 'role' => Role::APP_ADMIN]);
-        $_SESSION['user'] = $this->container['userModel']->getById($admin);
+        $admin = $this->signInAsAdmin();
         $this->container['configModel']->save([
             'primer_default_budget' => '9000',
             'primer_delivery_retention_days' => '30',
@@ -30,23 +29,7 @@ final class SettingsContractTest extends Base
         $doc = $this->container['primerDocModel']->create(null, ['title' => 'Global handbook'], $admin);
         $this->container['memoryCache']->flush();
 
-        $this->container['request'] = new Request($this->container, [
-            'REQUEST_METHOD' => 'GET',
-            'PHP_SELF' => '/index.php',
-            'REQUEST_URI' => '/primer/admin',
-        ]);
-        $router = $this->container['router'];
-        $router->dispatch();
-        $this->assertSame(['AdminController', 'index', 'Primer'], [
-            $router->getController(), $router->getAction(), $router->getPlugin(),
-        ]);
-
-        $response = $this->getMockBuilder(Response::class)->setConstructorArgs([$this->container])
-            ->onlyMethods(['send'])->getMock();
-        $this->container['response'] = $response;
-        (new AdminController($this->container))->index();
-        $this->assertSame(200, (new ReflectionProperty(Response::class, 'httpStatusCode'))->getValue($response));
-        $html = (new ReflectionProperty(Response::class, 'httpBody'))->getValue($response);
+        $html = $this->renderAdmin(200);
 
         $this->assertSettingsContract($html, 'split', '#config-section .sidebar-content');
 
@@ -73,6 +56,7 @@ final class SettingsContractTest extends Base
             $this->assertSame($value, $input->getAttribute('value'));
             $this->assertSame($unit, trim($control->textContent));
             $this->assertStringContainsString($help, $row->querySelector('[data-part="desc"]')->textContent);
+            $this->assertContains($row->querySelector('[data-part="error"][hidden]')->id, explode(' ', $input->getAttribute('aria-describedby')));
         }
         $this->assertSame('All changes saved', trim($form->querySelector('[data-slot="save-bar"] [data-part="state"]')->textContent));
         $this->assertSame('Discard', trim($form->querySelector('[data-slot="save-bar"] button[data-action="discard"]')->textContent));
@@ -87,6 +71,72 @@ final class SettingsContractTest extends Base
         $this->assertNotNull($link);
         $this->assertSame('/primer/admin/doc/'.$doc.'/edit', $link->getAttribute('href'));
         $this->assertSame('Global handbook', $link->textContent);
+    }
+
+    /** @dataProvider invalidSettings */
+    public function testAdminRendersInlineErrorsAfterFailedSave(string $budget, string $retention, array $errors, string $state): void
+    {
+        $this->signInAsAdmin();
+        $html = $this->renderAdmin(400, [
+            'primer_default_budget' => $budget,
+            'primer_delivery_retention_days' => $retention,
+            'csrf_token' => $this->container['token']->getCSRFToken(),
+        ]);
+        $document = \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR);
+        $form = $document->querySelector('form[data-settings-form]');
+        $this->assertSame($state, trim($form->querySelector('[data-slot="save-bar"] [data-part="state"]')->textContent));
+        $this->assertCount(count($errors), $form->querySelectorAll('input[aria-invalid="true"]'));
+        $this->assertCount(count($errors), $form->querySelectorAll('[data-part="error"]:not([hidden])'));
+        foreach ($errors as $name => $message) {
+            $row = $form->querySelector('[data-slot="setting"]:has(input[name="'.$name.'"])');
+            $input = $row->querySelector('input');
+            $error = $row->querySelector('[data-part="error"]:not([hidden])');
+            $this->assertSame('true', $input->getAttribute('aria-invalid'), $name);
+            $this->assertNotNull($error, $name);
+            $this->assertSame($message, trim($error->textContent));
+            $descriptions = explode(' ', $input->getAttribute('aria-describedby'));
+            $this->assertContains($error->id, $descriptions);
+            $this->assertContains($row->querySelector('[data-part="desc"]')->id, $descriptions);
+        }
+    }
+
+    public static function invalidSettings(): iterable
+    {
+        $budgetError = ['primer_default_budget' => 'Enter an integer between 1000 and 200000.'];
+        $retentionError = ['primer_delivery_retention_days' => 'Enter a nonnegative integer for delivery log retention.'];
+        yield 'budget' => ['999', '30', $budgetError, '1 field needs fixing'];
+        yield 'retention' => ['9000', '-1', $retentionError, '1 field needs fixing'];
+        yield 'both' => ['999', '-1', $budgetError + $retentionError, '2 fields need fixing'];
+    }
+
+    private function signInAsAdmin(): int
+    {
+        $admin = $this->container['userModel']->create(['username' => 'site-admin', 'role' => Role::APP_ADMIN]);
+        $_SESSION['user'] = $this->container['userModel']->getById($admin);
+
+        return $admin;
+    }
+
+    private function renderAdmin(int $status, ?array $post = null): string
+    {
+        $this->container['request'] = new Request($this->container, [
+            'REQUEST_METHOD' => $post === null ? 'GET' : 'POST',
+            'PHP_SELF' => '/index.php',
+            'REQUEST_URI' => '/primer/admin',
+        ], [], $post ?? []);
+        $router = $this->container['router'];
+        $router->dispatch();
+        $this->assertSame(['AdminController', 'index', 'Primer'], [
+            $router->getController(), $router->getAction(), $router->getPlugin(),
+        ]);
+
+        $response = $this->getMockBuilder(Response::class)->setConstructorArgs([$this->container])
+            ->onlyMethods(['send'])->getMock();
+        $this->container['response'] = $response;
+        (new AdminController($this->container))->index();
+        $this->assertSame($status, (new ReflectionProperty(Response::class, 'httpStatusCode'))->getValue($response));
+
+        return (new ReflectionProperty(Response::class, 'httpBody'))->getValue($response);
     }
 
     public function testKitModulesRequestSettingsOnlyForTheSettingsController(): void

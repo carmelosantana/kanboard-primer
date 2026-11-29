@@ -30,6 +30,16 @@
     <?php return ?>
 <?php endif ?>
 
+<?php
+$budgetError = $fieldErrors['primer_default_budget'] ?? '';
+$retentionError = $fieldErrors['primer_delivery_retention_days'] ?? '';
+$errorCount = count($fieldErrors);
+$saveState = match ($errorCount) {
+    0 => $error === '' ? t('All changes saved') : '',
+    1 => t('1 field needs fixing'),
+    default => t('%d fields need fixing', $errorCount),
+};
+?>
 <div class="page-header">
     <h2><?= t('Primer') ?></h2>
 </div>
@@ -50,10 +60,11 @@
                     <div data-part="control">
                         <span data-part="with-unit">
                             <input type="number" id="form-primer_default_budget" name="primer_default_budget" value="<?= (int) $budget ?>"
-                                   min="1000" max="<?= (int) $maxBudget ?>" step="1" aria-describedby="primer-default-budget-help" required>
+                                   min="1000" max="<?= (int) $maxBudget ?>" step="1" required
+                                   aria-describedby="primer-default-budget-help primer-default-budget-error"<?= $budgetError !== '' ? ' aria-invalid="true"' : '' ?>>
                             <?= t('tokens') ?>
                         </span>
-                        <p data-part="error" id="primer-default-budget-error" hidden></p>
+                        <p data-part="error" id="primer-default-budget-error"<?= $budgetError === '' ? ' hidden' : ' role="alert"' ?>><?= $this->text->e($budgetError) ?></p>
                     </div>
                 </div>
                 <div data-slot="setting" data-width="xs">
@@ -62,17 +73,18 @@
                     <div data-part="control">
                         <span data-part="with-unit">
                             <input type="number" id="form-primer_delivery_retention_days" name="primer_delivery_retention_days" value="<?= (int) $retention ?>"
-                                   min="0" step="1" aria-describedby="primer-delivery-retention-help" required>
+                                   min="0" step="1" required
+                                   aria-describedby="primer-delivery-retention-help primer-delivery-retention-error"<?= $retentionError !== '' ? ' aria-invalid="true"' : '' ?>>
                             <?= t('days') ?>
                         </span>
-                        <p data-part="error" id="primer-delivery-retention-error" hidden></p>
+                        <p data-part="error" id="primer-delivery-retention-error"<?= $retentionError === '' ? ' hidden' : ' role="alert"' ?>><?= $this->text->e($retentionError) ?></p>
                     </div>
                 </div>
             </div>
         </section>
 
         <div class="form-actions" data-slot="save-bar">
-            <span data-part="state" role="status"><?= $error === '' ? t('All changes saved') : '' ?></span>
+            <span data-part="state" role="status"><?= $this->text->e($saveState) ?></span>
             <button type="reset" class="btn" data-action="discard"><?= t('Discard') ?></button>
             <button type="submit" class="btn btn-blue"><?= t('Save') ?></button>
         </div>
