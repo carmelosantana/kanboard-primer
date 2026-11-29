@@ -22,6 +22,7 @@ class McpContractTest extends Base
                 'doc' => ['contextDocGet', []],
                 'list' => ['contextDocList', []],
                 'export' => ['contextExport', []],
+                'deliveries' => ['contextDeliveries', [-32602]],
             ],
             'context_write' => [
                 'note_append' => ['contextNoteAppend', [-32002, -32003, -32602]],
@@ -53,6 +54,13 @@ class McpContractTest extends Base
                 $this->assertSame($method, $action->procedure);
                 $this->assertSame($errors, $action->errors);
                 $this->assertParametersMatch($procedure->getMethod($method), $action->params);
+                if ($action->name === 'deliveries') {
+                    $this->assertSame(['project_id'], $action->params->required);
+                    $this->assertSameListItems(
+                        ['task_id', 'user_id', 'since', 'until', 'limit', 'offset'],
+                        $action->params->optional
+                    );
+                }
                 $mappedMethods[] = $method;
             }
         }

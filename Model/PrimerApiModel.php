@@ -215,6 +215,47 @@ final class PrimerApiModel extends Base
         return (new Porter($this->container))->export($projectId);
     }
 
+    public function deliveries(
+        mixed $projectId,
+        mixed $taskId,
+        mixed $userId,
+        mixed $since,
+        mixed $until,
+        mixed $limit,
+        mixed $offset
+    ): array {
+        $callerId = $this->requireUser();
+        $projectId = $this->integer($projectId, 'project_id');
+        if ($projectId === 0) {
+            throw new InvalidArgumentException('project_id is required.');
+        }
+        $taskId = $this->integer($taskId ?? 0, 'task_id');
+        $userId = $this->integer($userId ?? 0, 'user_id');
+        $since = $this->timestamp($since, 'since');
+        $until = $this->timestamp($until, 'until');
+        $limit = $this->integer($limit ?? 0, 'limit') ?: 100;
+        $offset = $this->integer($offset ?? 0, 'offset');
+        if ($limit > 500) {
+            throw new InvalidArgumentException('limit must be at most 500.');
+        }
+        if (!(new Access($this->container))->can($callerId, $projectId, 'audit')) {
+            throw new AccessDeniedException();
+        }
+        if ($taskId !== 0) {
+            $task = $this->taskFinderModel->getById($taskId);
+            if ((int) ($task['project_id'] ?? 0) !== $projectId) {
+                throw new InvalidArgumentException('task_id must belong to the selected project.');
+            }
+        }
+
+        return $this->primerDeliveryLog->query($projectId, [
+            'task_id' => $taskId ?: null,
+            'user_id' => $userId ?: null,
+            'since' => $since,
+            'until' => $until,
+        ], $limit, $offset);
+    }
+
     private function requireUser(): int
     {
         $userId = (int) $this->userSession->getId();
@@ -242,21 +283,21 @@ final class PrimerApiModel extends Base
         return $int;
     }
 
-    private function timestamp(mixed $asOf): ?int
+    private function timestamp(mixed $value, string $name = 'as_of'): ?int
     {
-        if ($asOf === null || $asOf === '') {
+        if ($value === null || $value === '') {
             return null;
         }
-        $unix = is_int($asOf) || is_string($asOf) ? filter_var($asOf, FILTER_VALIDATE_INT) : false;
+        $unix = is_int($value) || is_string($value) ? filter_var($value, FILTER_VALIDATE_INT) : false;
         if ($unix !== false) {
-            return $unix === 0 ? null : $unix;
+            return $name === 'as_of' && $unix === 0 ? null : $unix;
         }
-        $message = 'as_of must be an ISO 8601 date or Unix timestamp.';
-        if (!is_string($asOf) || !preg_match('/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/D', $asOf)) {
+        $message = $name.' must be an ISO 8601 date or Unix timestamp.';
+        if (!is_string($value) || !preg_match('/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/D', $value)) {
             throw new InvalidArgumentException($message);
         }
         try {
-            $date = new DateTimeImmutable($asOf, new DateTimeZone('UTC'));
+            $date = new DateTimeImmutable($value, new DateTimeZone('UTC'));
         } catch (DateMalformedStringException) {
             throw new InvalidArgumentException($message);
         }

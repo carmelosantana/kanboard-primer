@@ -17,7 +17,7 @@ class ProcedureTest extends Base
 {
     use PrimerHarness;
 
-    private const METHODS = ['contextDocGet', 'contextDocList', 'contextExport', 'contextGet', 'contextNoteAppend'];
+    private const METHODS = ['contextDeliveries', 'contextDocGet', 'contextDocList', 'contextExport', 'contextGet', 'contextNoteAppend'];
     private int $now = self::NOW;
 
     protected function setUp(): void
@@ -105,6 +105,95 @@ class ProcedureTest extends Base
         $this->assertSame(1, $delivery['items'][0]['revision']);
         $this->assertSame('test:status', $delivery['items'][1]['provider_id']);
         $this->assertSame($sectionHash, $delivery['items'][1]['section_hash']);
+    }
+
+    public function testContextDeliveriesReturnsApiShape(): void
+    {
+        $this->loginAs('member');
+        $project = ['project_id' => $this->project];
+        $task = $this->task($this->project);
+        $docId = $this->doc('Runbook', body: 'Restart the worker.', tier: 'always');
+        $this->call('contextGet', $project);
+        $this->now++;
+        $this->call('contextGet', ['task_id' => $task]);
+
+        $page = $this->call('contextDeliveries', $project);
+
+        $this->assertEqualsCanonicalizing(['deliveries', 'total'], array_keys($page));
+        $this->assertSame(2, $page['total']);
+        $this->assertSame([$task, null], array_column($page['deliveries'], 'task_id'));
+        $this->assertSame([$this->now, self::NOW], array_column($page['deliveries'], 'last_seen'));
+        foreach ($page['deliveries'] as $delivery) {
+            $this->assertEqualsCanonicalizing([
+                'id', 'project_id', 'swimlane_id', 'task_id', 'user_id', 'username', 'as_of', 'budget',
+                'tokens_estimate', 'markdown_hash', 'markdown_bytes', 'outcome', 'overflow_needed', 'overflow_usable',
+                'count', 'duration_ms', 'first_seen', 'last_seen', 'items',
+            ], array_keys($delivery));
+            $this->assertSame('member', $delivery['username']);
+            $this->assertCount(1, $delivery['items']);
+            $this->assertEqualsCanonicalizing([
+                'kind', 'doc_id', 'revision', 'provider_id', 'section_hash', 'tier', 'layer', 'included',
+            ], array_keys($delivery['items'][0]));
+            $this->assertSame($docId, $delivery['items'][0]['doc_id']);
+        }
+    }
+
+    public function testContextDeliveriesAccess(): void
+    {
+        $project = ['project_id' => $this->project];
+        foreach (['viewer', 'bot', 'outsider'] as $user) {
+            $this->loginAs($user);
+            $this->assertDenied('contextDeliveries', $project);
+        }
+
+        $this->users['admin'] = (int) $this->container['userModel']->create([
+            'username' => 'admin-outside-project', 'role' => Role::APP_ADMIN,
+        ]);
+        $this->loginAs('admin');
+        $this->assertSame(['deliveries' => [], 'total' => 0], $this->call('contextDeliveries', $project));
+    }
+
+    public function testContextDeliveriesValidation(): void
+    {
+        $this->loginAs('member');
+        $project = ['project_id' => $this->project];
+        foreach ([
+            ['task_id' => $this->task($this->otherProject)],
+            ['limit' => 501],
+            ['offset' => -1],
+            ['since' => 'tomorrow'],
+            ['until' => 'tomorrow'],
+        ] as $params) {
+            $this->assertSame(-32602, $this->rpcError('contextDeliveries', $project + $params)['code']);
+        }
+
+        $log = $this->container['primerDeliveryLog'];
+        for ($i = 0; $i < 101; $i++, $this->now++) {
+            $log->record($project, $this->users['bot'], self::NOW - 1, 8000, ['markdown' => "Run $i"], null, 10);
+        }
+        $task = $this->task($this->project);
+        $this->call('contextGet', $project + ['task_id' => $task]);
+
+        $page = $this->call('contextDeliveries', $project);
+        $this->assertSame(102, $page['total']);
+        $this->assertCount(100, $page['deliveries']);
+        $this->assertSame($page, $this->call('contextDeliveries', $project + ['limit' => 0]));
+        $this->assertCount(102, $this->call('contextDeliveries', $project + ['limit' => 500])['deliveries']);
+
+        $since = self::NOW + 98;
+        $until = self::NOW + 100;
+        $filters = $project + ['user_id' => $this->users['bot'], 'limit' => 1, 'offset' => 1];
+        $filtered = $this->call('contextDeliveries', $filters + ['since' => $since, 'until' => gmdate('c', $until)]);
+        $this->assertSame($filtered, $this->call('contextDeliveries', $filters + [
+            'since' => gmdate('c', $since), 'until' => $until,
+        ]));
+        $this->assertSame(3, $filtered['total']);
+        $this->assertSame([$since + 1], array_column($filtered['deliveries'], 'last_seen'));
+        $this->assertSame(0, $this->call('contextDeliveries', $project + ['until' => 0])['total']);
+
+        $filtered = $this->call('contextDeliveries', $project + ['task_id' => $task, 'user_id' => $this->users['member']]);
+        $this->assertSame(1, $filtered['total']);
+        $this->assertSame([$task], array_column($filtered['deliveries'], 'task_id'));
     }
 
     public function testDeniedAndBadArgsNotRecorded(): void
@@ -540,6 +629,7 @@ class ProcedureTest extends Base
             'contextDocList' => ['project_id' => $this->project],
             'contextNoteAppend' => ['scope_type' => 'project', 'scope_id' => $this->project, 'body' => 'Note'],
             'contextExport' => ['project_id' => $this->project],
+            'contextDeliveries' => ['project_id' => $this->project],
         ] as $method => $params) {
             $this->assertDenied($method, $params);
         }

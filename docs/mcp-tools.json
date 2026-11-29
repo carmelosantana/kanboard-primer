@@ -4,7 +4,7 @@
     "tools": [
         {
             "name": "context_read",
-            "description": "Get a context bundle for a task or project, fetch a document or revision, search project documents, or export curated Markdown.",
+            "description": "Get a context bundle for a task or project, fetch a document or revision, search project documents, export curated Markdown, or read the delivery log.",
             "annotations": {
                 "readOnlyHint": true
             },
@@ -46,6 +46,16 @@
                         "optional": []
                     },
                     "errors": []
+                },
+                {
+                    "name": "deliveries",
+                    "procedure": "contextDeliveries",
+                    "description": "Read a project's delivery log, newest first. Requires project member or manager access, or an application admin account. Filter by task, user, or last seen time using ISO 8601 or Unix seconds. Omit limit or pass 0 for 100 rows, with a maximum of 500.",
+                    "params": {
+                        "required": ["project_id"],
+                        "optional": ["task_id", "user_id", "since", "until", "limit", "offset"]
+                    },
+                    "errors": [-32602]
                 }
             ]
         },

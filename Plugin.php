@@ -105,7 +105,7 @@ class Plugin extends Base
         if (isset($this->container['api'])) {
             $procedure = new PrimerProcedure(new PrimerApiModel($this->container));
             $handler = $this->api->getProcedureHandler();
-            foreach (['contextGet', 'contextDocGet', 'contextDocList', 'contextNoteAppend', 'contextExport'] as $method) {
+            foreach (['contextGet', 'contextDocGet', 'contextDocList', 'contextNoteAppend', 'contextExport', 'contextDeliveries'] as $method) {
                 $handler->withClassAndMethod($method, $procedure);
             }
         }

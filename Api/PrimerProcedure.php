@@ -40,4 +40,9 @@ final class PrimerProcedure
     {
         return $this->model->contextExport($project_id);
     }
+
+    public function contextDeliveries($project_id, $task_id = 0, $user_id = 0, $since = '', $until = '', $limit = 0, $offset = 0): array
+    {
+        return $this->model->deliveries($project_id, $task_id, $user_id, $since, $until, $limit, $offset);
+    }
 }
