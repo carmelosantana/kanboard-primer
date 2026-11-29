@@ -1,7 +1,7 @@
 {
     "name": "Primer",
     "description": "Curate and bundle Markdown context for Kanboard tasks.",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "author": "Carmelo Santana",
     "homepage": "https://github.com/carmelosantana/kanboard-primer",
     "license": "MIT",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.0 — Unreleased
+
+- **Delivery log.** `contextGet` and MCP `context_read` action `get` record the caller, scope, document revisions, provider hashes, token budget and estimates, timing, and the outcome of live and replay requests. The log stores metadata only and omits document titles, bodies, provider text, and exception messages. Matching repeat deliveries increase the count on the latest entry. Primer keeps deliveries for 180 days by default, with an admin setting to keep them indefinitely. Project members, project managers, and app admins can read the log on the task’s **What agents saw** page or the project Context **Deliveries** tab, query it through `contextDeliveries` or the MCP `context_read` action `deliveries`, and download filtered rows as JSONL.
+
 ## 1.0.0 — 2026-11-27
 
 - **Curated context docs.** A project Context tab lists Markdown docs by layer. The editor has a live preview, a frontmatter form, `[[wikilink]]` autocomplete, revision history with a line diff, and invalidate-with-a-reason. Every save keeps an immutable revision with a SHA-256 hash. App admins keep a global layer in Settings.

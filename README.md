@@ -34,13 +34,14 @@ JSON-RPC (personal API token, Basic `username:token`; all calls are limited by t
 | `contextDocList` | `project_id`, `query?` (full-text search) | doc summaries with attachments and validity |
 | `contextNoteAppend` | `scope_type` (`project`, `swimlane`, `task`), `scope_id`, `body`, `expected_revision` (0 for the first append) | `{doc_id, revision}` |
 | `contextExport` | `project_id` | `{files: [{path, content}]}` |
+| `contextDeliveries` | `project_id`, `task_id?`, `user_id?`, `since?`, `until?`, `limit?`, `offset?` | `{deliveries, total}` |
 
 - Optional parameters may be omitted or sent as `null`. `as_of` is a past time (ISO 8601 or Unix seconds); omitted, `null`, `0` or empty means now.
 - `contextGet` accepts a budget of up to 200,000 tokens. Omit `budget` or send `0` to use the configured default. Requests above the limit return JSON-RPC error `-32602`.
 - Errors carry `data`: `-32001 context_overflow` (`{budget, usable, needed, docs}`), `-32002 revision_conflict` (`{doc_id, current_revision}`), `-32003 secret_detected` (the matched pattern names).
 - Note appends allow up to 64 KiB per entry body, 1 MiB of stored entries per notes document, and 64 MiB per user per project across active notes documents. Stored bytes include Primer's formatting. If notes are full, ask a project manager to remove old notes to free project quota.
 - When `contextDocGet` receives both `doc_id` and a nonzero `project_id`, the document must belong to that project; fetch a global doc without `project_id`. For a notes document, `contextDocGet` returns the entries through the requested revision and a SHA-256 hash of that rebuilt body before the unverified header is added.
-- With the suite's McpServer plugin, the same calls are the tools `context_read` (`get`, `doc`, `list`, `export`) and `context_write` (`note_append`). [`docs/mcp-tools.json`](docs/mcp-tools.json) is the contract McpServer reads.
+- With the suite's McpServer plugin, the same calls are the tools `context_read` (`get`, `doc`, `list`, `export`, `deliveries`) and `context_write` (`note_append`). [`docs/mcp-tools.json`](docs/mcp-tools.json) is the contract McpServer reads.
 - **Local models:** call `contextGet` with `budget` below the model's context window. Starting points: 2–3k for an 8k model, 8k for a 32k model. These are not yet measured.
 
 ## For people
@@ -52,6 +53,14 @@ JSON-RPC (personal API token, Basic `username:token`; all calls are limited by t
 - **Settings → Primer** holds the global layer (app admins) and the default budget.
 
 Roles: viewers (agents included) read and append notes, members curate and promote, managers set attachments and rules, and app admins own the global layer. There are no public links.
+
+## Delivery log
+
+When an agent requests a bundle through `contextGet` or the MCP `context_read` action `get`, Primer records the caller, project, swimlane and task, any replay date, the budget and token estimates, elapsed time, and whether the bundle fit or overflowed. Successful deliveries include document revision references and hashes of included provider sections. The log omits document titles, bodies, provider text, and exception messages. Opening a task sidebar preview does not create a delivery.
+
+Project members, project managers, and app admins can open **What agents saw** from a task sidebar or use the **Deliveries** tab under the project's **Context** tab. The project view supports filtering by task and user and downloading the filtered rows with **Download JSONL**. The same roles can query the log through `contextDeliveries` or the MCP `context_read` action `deliveries`. API results are newest first. The `since` and `until` filters accept ISO 8601 dates or Unix seconds and use each delivery's last-seen time. The default page size is 100 and the maximum is 500.
+
+The **Delivery log retention (days)** setting under **Settings → Primer** uses `primer_delivery_retention_days` and defaults to 180 days. Set it to `0` to keep deliveries forever. Primer checks for expired entries on writes at most once an hour. If a request matches the newest delivery for the same user, scope, and live or replay mode by outcome and hash, Primer increments the count, refreshes the last-seen time, and keeps the longest duration.
 
 ## For plugin authors
 

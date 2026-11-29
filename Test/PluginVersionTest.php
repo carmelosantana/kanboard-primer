@@ -9,9 +9,11 @@ class PluginVersionTest extends Base
     public function testVersionAndRecommendations(): void
     {
         $metadata = json_decode(file_get_contents(__DIR__.'/../plugin.json'), true, 512, JSON_THROW_ON_ERROR);
+        $mcp = json_decode(file_get_contents(__DIR__.'/../docs/mcp-tools.json'), true, 512, JSON_THROW_ON_ERROR);
 
-        $this->assertSame('1.0.0', $metadata['version']);
+        $this->assertSame('1.1.0', $metadata['version']);
         $this->assertSame($metadata['version'], (new Plugin($this->container))->getPluginVersion());
+        $this->assertSame($metadata['version'], $mcp['version']);
         $this->assertEquals(
             ['Harbor' => '2.0.0', 'Broadside' => '1.0.0'],
             array_column($metadata['recommends'], 'min_version', 'plugin')
