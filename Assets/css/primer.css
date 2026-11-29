@@ -70,3 +70,20 @@
     border-radius: 999px;
     font-size: 0.85em;
 }
+
+.primer-deliveries {
+    overflow-x: auto;
+}
+
+.primer-deliveries time {
+    white-space: nowrap;
+}
+
+.primer-delivery-items {
+    margin: 0;
+    padding-inline-start: 1.5rem;
+}
+
+.primer-delivery-item-status {
+    color: var(--muted-foreground, var(--color-medium, dimgray));
+}

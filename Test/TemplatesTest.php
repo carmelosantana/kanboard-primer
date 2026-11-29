@@ -16,7 +16,7 @@ final class TemplatesTest extends Base
     public function testPrimerTemplatesUseExternalScriptsAndEventListeners(): void
     {
         $root = __DIR__.'/../Template';
-        foreach (['project/menu_item.php', 'context/index.php', 'context/edit.php'] as $name) {
+        foreach (['project/menu_item.php', 'context/index.php', 'context/edit.php', 'delivery/task.php', 'delivery/_rows.php'] as $name) {
             $this->assertFileExists($root.'/'.$name);
         }
         $templates = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root));

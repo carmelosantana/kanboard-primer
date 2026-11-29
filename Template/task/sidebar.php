@@ -5,3 +5,11 @@
         ]) ?>
     </li>
 <?php endif ?>
+
+<?php if ($canAuditPrimer): ?>
+    <li <?= $this->app->checkMenuSelection('DeliveryController', 'task', 'Primer') ?>>
+        <?= $this->url->icon('history', t('What agents saw'), 'DeliveryController', 'task', [
+            'plugin' => 'Primer', 'task_id' => $task['id'],
+        ]) ?>
+    </li>
+<?php endif ?>

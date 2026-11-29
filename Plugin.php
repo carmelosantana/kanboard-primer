@@ -53,6 +53,7 @@ class Plugin extends Base
         }
 
         $this->route->addRoute('primer/task/:task_id/preview', 'PreviewController', 'show', 'Primer');
+        $this->route->addRoute('primer/task/:task_id/deliveries', 'DeliveryController', 'task', 'Primer');
         foreach ([
             'index' => 'primer/admin',
             'create' => 'primer/admin/new',
@@ -96,6 +97,7 @@ class Plugin extends Base
         $this->helper->hook->attachCallable('template:task:sidebar:information', 'Primer:task/sidebar',
             fn (array $task): array => [
                 'canReadPrimer' => $access->can((int) $this->userSession->getId(), (int) $task['project_id'], 'read'),
+                'canAuditPrimer' => $access->can((int) $this->userSession->getId(), (int) $task['project_id'], 'audit'),
             ]);
         $this->helper->hook->attachCallable('template:config:sidebar', 'Primer:admin/index',
             fn (): array => [
