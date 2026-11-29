@@ -65,6 +65,11 @@ class Plugin extends Base
         ] as $action => $path) {
             $this->route->addRoute($path, 'AdminController', $action, 'Primer');
         }
+        $this->hook->on('kit:modules', fn (string $controller, ?string $plugin): array =>
+            $controller === 'AdminController' && $plugin === 'Primer' && $this->router->getAction() === 'index'
+                ? ['settings']
+                : []
+        );
 
         $access = new Access($this->container);
         $this->helper->hook->attachCallable('template:primer:context:tabs', 'Primer:delivery/project',

@@ -139,7 +139,7 @@ final class AdminControllerTest extends Base
         $config = $this->container['configModel'];
         [$status, $html] = $this->visit('admin', $path);
         $this->assertSame(200, $status);
-        $this->assertStringContainsString('Delivery log retention (days)', $html);
+        $this->assertStringContainsString('>Delivery log retention</label>', $html);
         $this->assertStringContainsString('0 keeps deliveries forever.', $html);
         $this->assertStringContainsString('name="'.$key.'" value="180"', $html);
 

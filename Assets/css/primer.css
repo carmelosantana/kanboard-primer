@@ -46,6 +46,11 @@
     overflow-wrap: anywhere;
 }
 
+.primer-diff-raw {
+    max-height: 20rem;
+    overflow: auto;
+}
+
 .primer-preview-list {
     padding-inline-start: 1.5rem;
 }

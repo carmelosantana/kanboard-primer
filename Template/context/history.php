@@ -88,7 +88,7 @@ $docParams = ['plugin' => 'Primer', 'doc_id' => $doc['id']];
             <p><?= t('These revisions are too large to compare here.') ?></p>
             <?php foreach (['from', 'to'] as $field): ?>
                 <h3 id="primer-raw-<?= $field ?>">r<?= (int) $comparison[$field]['number'] ?></h3>
-                <pre data-primer-raw-<?= $field ?> tabindex="0" aria-labelledby="primer-raw-<?= $field ?>" style="max-height: 20rem; overflow: auto"></pre>
+                <pre class="primer-diff-raw" data-primer-raw-<?= $field ?> tabindex="0" aria-labelledby="primer-raw-<?= $field ?>"></pre>
             <?php endforeach ?>
         </div>
     </div>

@@ -33,53 +33,86 @@
 <div class="page-header">
     <h2><?= t('Primer') ?></h2>
 </div>
-<?php if ($error !== ''): ?>
-    <div class="alert alert-error" data-slot="callout" data-tone="error" role="alert"><?= $this->text->e($error) ?></div>
-<?php endif ?>
-<form method="post" action="<?= $this->url->href('AdminController', 'index', $params) ?>">
-    <?= $this->form->csrf() ?>
-    <?= $this->form->label(t('Default token budget'), 'primer_default_budget') ?>
-    <input type="number" id="form-primer_default_budget" name="primer_default_budget" value="<?= (int) $budget ?>"
-           min="1000" max="<?= (int) $maxBudget ?>" step="1" required>
-    <?= $this->form->label(t('Delivery log retention (days)'), 'primer_delivery_retention_days') ?>
-    <input type="number" id="form-primer_delivery_retention_days" name="primer_delivery_retention_days" value="<?= (int) $retention ?>"
-           min="0" step="1" aria-describedby="primer-delivery-retention-help" required>
-    <p id="primer-delivery-retention-help"><?= t('0 keeps deliveries forever.') ?></p>
-    <button type="submit" class="btn btn-blue"><?= t('Save') ?></button>
-</form>
+<div data-slot="settings-page" data-layout="split">
+    <?php if ($error !== ''): ?>
+        <div class="alert alert-error" data-slot="callout" data-tone="error" role="alert"><?= $this->text->e($error) ?></div>
+    <?php endif ?>
 
-<div class="page-header">
-    <h3><?= t('Global docs') ?></h3>
+    <form method="post" action="<?= $this->url->href('AdminController', 'index', $params) ?>" data-settings-form>
+        <?= $this->form->csrf() ?>
+
+        <section data-slot="settings-section">
+            <header><h3><?= t('Defaults') ?></h3></header>
+            <div data-part="body">
+                <div data-slot="setting" data-width="sm">
+                    <?= $this->form->label(t('Default token budget'), 'primer_default_budget') ?>
+                    <p class="form-help" data-part="desc" id="primer-default-budget-help"><?= t('Enter a value from 1000 to %d.', $maxBudget) ?></p>
+                    <div data-part="control">
+                        <span data-part="with-unit">
+                            <input type="number" id="form-primer_default_budget" name="primer_default_budget" value="<?= (int) $budget ?>"
+                                   min="1000" max="<?= (int) $maxBudget ?>" step="1" aria-describedby="primer-default-budget-help" required>
+                            <?= t('tokens') ?>
+                        </span>
+                        <p data-part="error" id="primer-default-budget-error" hidden></p>
+                    </div>
+                </div>
+                <div data-slot="setting" data-width="xs">
+                    <?= $this->form->label(t('Delivery log retention'), 'primer_delivery_retention_days') ?>
+                    <p class="form-help" data-part="desc" id="primer-delivery-retention-help"><?= t('0 keeps deliveries forever.') ?></p>
+                    <div data-part="control">
+                        <span data-part="with-unit">
+                            <input type="number" id="form-primer_delivery_retention_days" name="primer_delivery_retention_days" value="<?= (int) $retention ?>"
+                                   min="0" step="1" aria-describedby="primer-delivery-retention-help" required>
+                            <?= t('days') ?>
+                        </span>
+                        <p data-part="error" id="primer-delivery-retention-error" hidden></p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <div class="form-actions" data-slot="save-bar">
+            <span data-part="state" role="status"><?= $error === '' ? t('All changes saved') : '' ?></span>
+            <button type="reset" class="btn" data-action="discard"><?= t('Discard') ?></button>
+            <button type="submit" class="btn btn-blue"><?= t('Save') ?></button>
+        </div>
+    </form>
+
+    <section data-slot="settings-section" data-own-actions>
+        <header><h3><?= t('Global docs') ?></h3></header>
+        <div data-part="body">
+            <?php if ($warnings !== []): ?>
+                <div class="alert alert-warning" data-slot="callout" data-tone="warning" role="status">
+                    <?= $this->text->e(t('This doc contains possible secrets (%s). Consider using a Vault reference.', implode(', ', $warnings))) ?>
+                </div>
+            <?php endif ?>
+            <div data-slot="toolbar">
+                <?= $this->url->button('plus', t('New doc'), 'AdminController', 'create', $params) ?>
+            </div>
+            <?php if ($docs === []): ?>
+                <p><?= t('No global docs.') ?></p>
+            <?php else: ?>
+                <div class="table-list">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th scope="col"><?= t('Title') ?></th>
+                                <th scope="col"><?= t('Tier') ?></th>
+                                <th scope="col"><?= t('Revision') ?></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($docs as $doc): ?>
+                                <tr>
+                                    <td><?= $this->url->link($this->text->e($doc['title']), 'AdminController', 'edit', $params + ['doc_id' => $doc['id']]) ?></td>
+                                    <td><?= $this->text->e($doc['tier']) ?></td>
+                                    <td>r<?= (int) $doc['revision'] ?></td>
+                                </tr>
+                            <?php endforeach ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif ?>
+        </div>
+    </section>
 </div>
-<?php if ($warnings !== []): ?>
-    <div class="alert alert-warning" data-slot="callout" data-tone="warning" role="status">
-        <?= $this->text->e(t('This doc contains possible secrets (%s). Consider using a Vault reference.', implode(', ', $warnings))) ?>
-    </div>
-<?php endif ?>
-<div data-slot="toolbar">
-    <?= $this->url->button('plus', t('New doc'), 'AdminController', 'create', $params) ?>
-</div>
-<?php if ($docs === []): ?>
-    <p><?= t('No global docs.') ?></p>
-<?php else: ?>
-    <div class="table-list">
-        <table>
-            <thead>
-                <tr>
-                    <th scope="col"><?= t('Title') ?></th>
-                    <th scope="col"><?= t('Tier') ?></th>
-                    <th scope="col"><?= t('Revision') ?></th>
-                </tr>
-            </thead>
-            <tbody>
-                <?php foreach ($docs as $doc): ?>
-                    <tr>
-                        <td><?= $this->url->link($this->text->e($doc['title']), 'AdminController', 'edit', $params + ['doc_id' => $doc['id']]) ?></td>
-                        <td><?= $this->text->e($doc['tier']) ?></td>
-                        <td>r<?= (int) $doc['revision'] ?></td>
-                    </tr>
-                <?php endforeach ?>
-            </tbody>
-        </table>
-    </div>
-<?php endif ?>
