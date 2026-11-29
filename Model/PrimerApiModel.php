@@ -238,6 +238,9 @@ final class PrimerApiModel extends Base
         if ($limit > 500) {
             throw new InvalidArgumentException('limit must be at most 500.');
         }
+        if ($offset > DeliveryLog::MAX_OFFSET) {
+            throw new InvalidArgumentException('offset must be at most '.DeliveryLog::MAX_OFFSET.'; narrow with since or until.');
+        }
         if (!(new Access($this->container))->can($callerId, $projectId, 'audit')) {
             throw new AccessDeniedException();
         }

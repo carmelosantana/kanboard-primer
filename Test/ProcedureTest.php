@@ -161,6 +161,7 @@ class ProcedureTest extends Base
             ['task_id' => $this->task($this->otherProject)],
             ['limit' => 501],
             ['offset' => -1],
+            ['offset' => Kanboard\Plugin\Primer\Model\DeliveryLog::MAX_OFFSET + 1],
             ['since' => 'tomorrow'],
             ['until' => 'tomorrow'],
         ] as $params) {
@@ -178,6 +179,8 @@ class ProcedureTest extends Base
         $this->assertSame(102, $page['total']);
         $this->assertCount(100, $page['deliveries']);
         $this->assertSame($page, $this->call('contextDeliveries', $project + ['limit' => 0]));
+        $this->assertSame(['deliveries' => [], 'total' => 102],
+            $this->call('contextDeliveries', $project + ['offset' => Kanboard\Plugin\Primer\Model\DeliveryLog::MAX_OFFSET]));
         $this->assertCount(102, $this->call('contextDeliveries', $project + ['limit' => 500])['deliveries']);
 
         $since = self::NOW + 98;

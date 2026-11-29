@@ -59,15 +59,19 @@ final class DeliveryControllerTest extends Base
         $this->assertCount(3, $rows);
 
         foreach ([
-            [$rows[0], 'viewer', 'overflow', self::NOW + 180],
-            [$rows[1], 'manager', 'replay', self::NOW + 120],
-            [$rows[2], 'member', '', self::NOW],
-        ] as [$row, $username, $badge, $firstSeen]) {
+            [$rows[0], 'viewer', 'overflow', self::NOW + 180, 'delivery time'],
+            [$rows[1], 'manager', 'replay', self::NOW - 60, 'snapshot time'],
+            [$rows[2], 'member', '', self::NOW, 'delivery time'],
+        ] as [$row, $username, $badge, $asOf, $label]) {
             $this->assertStringContainsString($username, $row);
             preg_match_all('~<span class="kbx-badge[^"]*"[^>]*>([^<]+)</span>~', $row, $badges);
             $this->assertSame($badge === '' ? [] : [$badge], $badges[1]);
-            $this->assertStringContainsString('/primer/task/'.$this->task.'/preview?as_of='.$firstSeen.'"', $row);
+            $this->assertStringContainsString('/primer/task/'.$this->task.'/preview?as_of='.$asOf.'"', $row);
+            $this->assertStringContainsString('title="'.t('Open the context as of the %s', $label).'"', $row);
         }
+        $this->assertStringContainsString('Snapshot <time datetime="'.gmdate('c', self::NOW - 60).'">'
+            .gmdate('Y-m-d H:i:s', self::NOW - 60).' UTC</time>', $rows[1]);
+        $this->assertStringNotContainsString('Snapshot', $rows[0].$rows[2]);
 
         $this->assertStringContainsString('/primer/doc/12/history?revision=3', $rows[2]);
         $this->assertStringContainsString('live.status', $rows[2]);
@@ -247,6 +251,37 @@ final class DeliveryControllerTest extends Base
         $this->assertStringEndsWith("\n", $body);
         $lines = explode("\n", substr($body, 0, -1));
         $this->assertSame($expected, array_map(static fn (string $line): array => json_decode($line, true, flags: JSON_THROW_ON_ERROR), $lines));
+    }
+
+    public function testJsonlExportStopsAtRowCeilingWithMarker(): void
+    {
+        $max = Kanboard\Plugin\Primer\Model\DeliveryLog::EXPORT_MAX_ROWS;
+        $pdo = $this->container['db']->getConnection();
+        $insert = $pdo->prepare('INSERT INTO primer_deliveries (project_id, task_id, user_id, budget, tokens_estimate,
+            markdown_hash, markdown_bytes, outcome, duration_ms, first_seen, last_seen) VALUES (?, ?, ?, 8000, 1, ?, 1, ?, 1, ?, ?)');
+        $pdo->beginTransaction();
+        for ($i = 0; $i <= $max; $i++) {
+            $insert->execute([$this->project, $this->task, $this->users['member'], hash('sha256', (string) $i), 'ok', self::NOW + $i, self::NOW + $i]);
+        }
+        $pdo->commit();
+
+        [$status, $body] = $this->visit('member', [], 'primer/project/'.$this->project.'/deliveries/export', 'export');
+        $this->assertSame(200, $status);
+        $lines = explode("\n", substr($body, 0, -1));
+        $this->assertCount($max + 1, $lines);
+        $this->assertSame(self::NOW + $max, json_decode($lines[0], true)['last_seen']);
+        $this->assertSame(self::NOW + 1, json_decode($lines[$max - 1], true)['last_seen']);
+        $this->assertSame(['truncated' => true, 'max_rows' => $max], json_decode($lines[$max], true));
+    }
+
+    public function testPagesBeyondTheOffsetCeilingFallBackToTheFirstPage(): void
+    {
+        $this->record('Context', $this->users['member']);
+        $maxPage = intdiv(Kanboard\Plugin\Primer\Model\DeliveryLog::MAX_OFFSET, 50) + 1;
+        [, $html] = $this->visit('member', ['page' => (string) $maxPage]);
+        $this->assertCount(0, $this->rows($html));
+        [, $html] = $this->visit('member', ['page' => (string) ($maxPage + 1)]);
+        $this->assertCount(1, $this->rows($html));
     }
 
     public function testJsonlExportAccess(): void
