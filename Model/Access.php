@@ -29,7 +29,7 @@ class Access extends Base
 
         return match ($action) {
             'read', 'note' => in_array($role, [Role::PROJECT_VIEWER, Role::PROJECT_MEMBER, Role::PROJECT_MANAGER], true),
-            'curate', 'promote', 'export' => in_array($role, [Role::PROJECT_MEMBER, Role::PROJECT_MANAGER], true),
+            'curate', 'promote', 'export', 'audit' => in_array($role, [Role::PROJECT_MEMBER, Role::PROJECT_MANAGER], true),
             'attach', 'import' => $role === Role::PROJECT_MANAGER,
             'global_curate' => $isAdmin,
             default => false,

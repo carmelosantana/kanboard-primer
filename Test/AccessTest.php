@@ -10,17 +10,47 @@ class AccessTest extends Base
 {
     use PrimerHarness;
 
+    private function addAdminAndCustomUsers(): void
+    {
+        $userModel = $this->container['userModel'];
+        $this->users['admin'] = (int) $userModel->create(['username' => 'site-admin', 'role' => Role::APP_ADMIN]);
+        $this->users['custom'] = (int) $userModel->create(['username' => 'contributor']);
+        $this->container['projectRoleModel']->create($this->project, 'Contributor');
+        $this->container['projectUserRoleModel']->addUser($this->project, $this->users['custom'], 'Contributor');
+    }
+
+    public static function auditRoles(): array
+    {
+        return [
+            'member' => ['member', true],
+            'manager' => ['manager', true],
+            'admin outside the project' => ['admin', true],
+            'custom project role' => ['custom', true],
+            'viewer' => ['viewer', false],
+            'bot with viewer role' => ['bot', false],
+            'outsider' => ['outsider', false],
+            'unknown user' => [null, false],
+        ];
+    }
+
+    /** @dataProvider auditRoles */
+    public function testAuditAction(?string $user, bool $expected): void
+    {
+        $this->setUpPrimer();
+        $this->addAdminAndCustomUsers();
+
+        $userId = $user === null ? 0 : $this->users[$user];
+        $access = new Access($this->container);
+        $this->assertSame($expected, $access->can($userId, $this->project, 'audit'));
+    }
+
     public function testAccessMatrix(): void
     {
         $this->setUpPrimer();
+        $this->addAdminAndCustomUsers();
         $userModel = $this->container['userModel'];
-        $projectRoles = $this->container['projectUserRoleModel'];
-        $this->users['admin'] = (int) $userModel->create(['username' => 'site-admin', 'role' => Role::APP_ADMIN]);
         $this->users['inactive'] = (int) $userModel->create(['username' => 'inactive', 'is_active' => 0]);
-        $projectRoles->addUser($this->project, $this->users['inactive'], Role::PROJECT_MEMBER);
-        $this->users['custom'] = (int) $userModel->create(['username' => 'contributor']);
-        $this->container['projectRoleModel']->create($this->project, 'Contributor');
-        $projectRoles->addUser($this->project, $this->users['custom'], 'Contributor');
+        $this->container['projectUserRoleModel']->addUser($this->project, $this->users['inactive'], Role::PROJECT_MEMBER);
         $this->users['unassigned'] = (int) $userModel->create(['username' => 'unassigned']);
 
         $viewer = ['read', 'note'];
