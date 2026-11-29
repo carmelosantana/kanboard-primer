@@ -15,7 +15,7 @@ class PluginVersionTest extends Base
         $this->assertSame($metadata['version'], (new Plugin($this->container))->getPluginVersion());
         $this->assertSame($metadata['version'], $mcp['version']);
         $this->assertEquals(
-            ['Harbor' => '2.0.0', 'Broadside' => '1.0.0'],
+            ['Harbor' => '2.3.0', 'Broadside' => '1.0.0'],
             array_column($metadata['recommends'], 'min_version', 'plugin')
         );
         foreach ($metadata['requires'] ?? [] as $dependency) {
