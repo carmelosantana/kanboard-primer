@@ -27,7 +27,7 @@
                 <?php foreach ($deliveries as $delivery): ?>
                     <tr data-primer-delivery>
                         <th scope="row">
-                            <?= $this->text->e($delivery['username'] ?? '#'.$delivery['user_id']) ?>
+                            <?= $this->text->e($delivery['username'] ?? t('user %d', $delivery['user_id'])) ?>
                             <?php if ($delivery['as_of'] !== null): ?>
                                 <span class="kbx-badge kbx-badge--neutral" data-slot="badge"><?= t('replay') ?></span>
                             <?php endif ?>
@@ -62,9 +62,14 @@
                                                     <code><?= $this->text->e(substr($item['section_hash'], 0, 12)) ?></code>
                                                 <?php endif ?>
                                             <?php elseif ($item['kind'] === 'doc'): ?>
-                                                <a href="<?= $deliveryHref('ContextController', 'history', ['doc_id' => $item['doc_id']], [
-                                                    'revision' => $item['revision'], 'to' => $item['revision'],
-                                                ]) ?>"><?= t('Doc #%d r%d', $item['doc_id'], $item['revision']) ?></a>
+                                                <?php $docLabel = t('Doc #%d r%d', $item['doc_id'], $item['revision']); ?>
+                                                <?php if ($item['layer'] === 'global'): ?>
+                                                    <?= $docLabel ?>
+                                                <?php else: ?>
+                                                    <a href="<?= $deliveryHref('ContextController', 'history', ['doc_id' => $item['doc_id']], [
+                                                        'revision' => $item['revision'], 'to' => $item['revision'],
+                                                    ]) ?>"><?= $docLabel ?></a>
+                                                <?php endif ?>
                                             <?php else: ?>
                                                 <?= $this->text->e(t('%s #%d r%d', $item['kind'], $item['doc_id'], $item['revision'])) ?>
                                             <?php endif ?>

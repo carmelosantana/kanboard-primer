@@ -94,6 +94,37 @@ final class DeliveryControllerTest extends Base
         $this->assertStringNotContainsString('<script>x</script>', $html);
     }
 
+    public function testTaskPageLinksOnlyScopedDocRevisions(): void
+    {
+        $items = [
+            ['kind' => 'doc', 'id' => 12, 'revision' => 3, 'tier' => 'always', 'layer' => 'global', 'included' => true],
+            ['kind' => 'doc', 'id' => 13, 'revision' => 2, 'tier' => 'always', 'layer' => 'project', 'included' => true],
+        ];
+        $this->container['primerDeliveryLog']->record(
+            ['project_id' => $this->project, 'task_id' => $this->task],
+            $this->users['member'], null, 8000, ['markdown' => 'Context', 'docs' => $items], null, 10
+        );
+
+        [$status, $html] = $this->visit('member');
+        $this->assertSame(200, $status);
+        $this->assertStringContainsString('Doc #12 r3', $html);
+        $this->assertStringNotContainsString('href="/primer/doc/12/history', $html);
+        $this->assertStringContainsString('href="/primer/doc/13/history?revision=2&amp;to=2">Doc #13 r2</a>', $html);
+    }
+
+    public function testTaskPageLabelsDeletedUser(): void
+    {
+        $userId = $this->users['manager'];
+        $this->record('Context', $userId);
+        $this->assertTrue($this->container['userModel']->remove($userId));
+
+        [$status, $html] = $this->visit('member');
+        $this->assertSame(200, $status);
+        $rows = $this->rows($html);
+        $this->assertCount(1, $rows);
+        $this->assertMatchesRegularExpression('~<th scope="row">\s+user '.$userId.'\s+</th>~', $rows[0]);
+    }
+
     public function testTaskPageAccess(): void
     {
         foreach (['viewer', 'outsider'] as $user) {
