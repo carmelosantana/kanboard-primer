@@ -41,6 +41,10 @@
     <?= $this->form->label(t('Default token budget'), 'primer_default_budget') ?>
     <input type="number" id="form-primer_default_budget" name="primer_default_budget" value="<?= (int) $budget ?>"
            min="1000" max="<?= (int) $maxBudget ?>" step="1" required>
+    <?= $this->form->label(t('Delivery log retention (days)'), 'primer_delivery_retention_days') ?>
+    <input type="number" id="form-primer_delivery_retention_days" name="primer_delivery_retention_days" value="<?= (int) $retention ?>"
+           min="0" step="1" aria-describedby="primer-delivery-retention-help" required>
+    <p id="primer-delivery-retention-help"><?= t('0 keeps deliveries forever.') ?></p>
     <button type="submit" class="btn btn-blue"><?= t('Save') ?></button>
 </form>
 

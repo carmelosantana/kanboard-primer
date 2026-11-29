@@ -132,6 +132,41 @@ final class AdminControllerTest extends Base
         }
     }
 
+    public function testAdminRetentionSetting(): void
+    {
+        $path = 'primer/admin';
+        $key = 'primer_delivery_retention_days';
+        $config = $this->container['configModel'];
+        [$status, $html] = $this->visit('admin', $path);
+        $this->assertSame(200, $status);
+        $this->assertStringContainsString('Delivery log retention (days)', $html);
+        $this->assertStringContainsString('0 keeps deliveries forever.', $html);
+        $this->assertStringContainsString('name="'.$key.'" value="180"', $html);
+
+        $values = ['primer_default_budget' => '9000', $key => '30'];
+        $this->assertForbidden('admin', $path, $values);
+        [$status] = $this->visit('admin', $path, $values + $this->csrf());
+        $this->assertSame(302, $status);
+        $this->assertSame('30', (string) $config->getOption($key));
+        $this->assertSame('9000', (string) $config->getOption('primer_default_budget'));
+
+        foreach (['-1', 'abc'] as $value) {
+            [$status, $html] = $this->visit('admin', $path, [$key => $value, 'primer_default_budget' => '10000'] + $this->csrf());
+            $this->assertSame(400, $status);
+            $this->assertStringContainsString('role="alert"', $html);
+            $this->assertStringContainsString('name="'.$key.'" value="30"', $html);
+            $this->assertSame('30', (string) $config->getOption($key));
+            $this->assertSame('9000', (string) $config->getOption('primer_default_budget'));
+        }
+
+        $values[$key] = '0';
+        $this->assertForbidden('member', $path, $values + $this->csrf());
+        $this->assertSame('30', (string) $config->getOption($key));
+        [$status] = $this->visit('admin', $path, $values + $this->csrf());
+        $this->assertSame(302, $status);
+        $this->assertSame('0', (string) $config->getOption($key));
+    }
+
     private function doc(string $title, ?int $project): int
     {
         return $this->container['primerDocModel']->create($project, ['title' => $title], $this->users['admin']);

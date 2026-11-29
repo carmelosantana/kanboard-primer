@@ -4,6 +4,7 @@ use Kanboard\Controller\AppController;
 use Kanboard\Core\Controller\AccessForbiddenException;
 use Kanboard\Core\Http\Request;
 use Kanboard\Core\Http\Response;
+use Kanboard\Plugin\Primer\Controller\ContextController;
 use Kanboard\Plugin\Primer\Controller\DeliveryController;
 use KanboardTests\units\Base;
 
@@ -143,10 +144,98 @@ final class DeliveryControllerTest extends Base
         $this->assertStringContainsString('/primer/task/'.$this->task.'/deliveries?page=1"', $html);
     }
 
-    private function record(string $markdown, int $userId): void
+    public function testProjectTabFilters(): void
+    {
+        $otherTask = $this->createTask('Second task');
+        $this->createTask('Task without deliveries');
+        for ($i = 0; $i < 51; $i++) {
+            $this->record('Context '.$i, $this->users['member']);
+        }
+        $this->record('Other task context', $this->users['manager'], $otherTask);
+        $this->container['primerDeliveryLog']->record(
+            ['project_id' => $this->project], $this->users['viewer'], null, 8000, ['markdown' => 'Project context'], null, 10
+        );
+        $context = 'primer/project/'.$this->project;
+        $path = $context.'/deliveries';
+
+        [$status, $html] = $this->visit('member', [], $path, 'project');
+        $this->assertSame(200, $status);
+        $this->assertCount(50, $this->rows($html));
+        $this->assertStringContainsString('Second task', $html);
+        $this->assertStringNotContainsString('Task without deliveries', $html);
+        $this->assertStringContainsString('>viewer</option>', $html);
+        $this->assertStringNotContainsString('>outsider</option>', $html);
+        $this->assertStringContainsString('manager', $this->rows($html)[1]);
+        $this->assertStringContainsString('viewer', $this->rows($html)[0]);
+        [$status, $html] = $this->visit('viewer', [], $path, 'project');
+        $this->assertSame(403, $status);
+
+        $filters = ['user_id' => $this->users['member'], 'task_id' => $this->task];
+        $filterQuery = http_build_query($filters, '', '&amp;');
+        [$status, $html] = $this->visit('member', $filters, $path, 'project');
+        $this->assertSame(200, $status);
+        $this->assertCount(50, $this->rows($html));
+        foreach ($this->rows($html) as $row) {
+            $this->assertStringContainsString('member', $row);
+        }
+        $this->assertStringContainsString('/'.$path.'/export?'.$filterQuery.'"', $html);
+        $this->assertStringContainsString('/'.$path.'?'.$filterQuery.'&amp;page=2"', $html);
+        [, $html] = $this->visit('member', $filters + ['page' => 2], $path, 'project');
+        $this->assertCount(1, $this->rows($html));
+
+        foreach ([['user_id' => $this->users['manager']], ['task_id' => $otherTask]] as $filter) {
+            [$status, $html] = $this->visit('member', $filter, $path, 'project');
+            $this->assertSame(200, $status);
+            $this->assertCount(1, $this->rows($html));
+            $this->assertStringContainsString('manager', $this->rows($html)[0]);
+        }
+
+        foreach (['member' => true, 'viewer' => false] as $user => $canAudit) {
+            [$status, $html] = $this->visit($user, [], $context, 'index');
+            $this->assertSame(200, $status);
+            $this->assertSame($canAudit, str_contains($html, 'href="/'.$path.'">Deliveries</a>'));
+        }
+    }
+
+    public function testJsonlExport(): void
+    {
+        $otherTask = $this->createTask('Second task');
+        $this->record('Other task context', $this->users['member'], $otherTask);
+        for ($i = 0; $i < 501; $i++) {
+            $this->record('Context '.$i, $this->users['member']);
+        }
+        $filters = ['task_id' => $this->task];
+        $log = $this->container['primerDeliveryLog'];
+        $expected = array_merge($log->query($this->project, $filters, 500, 0)['deliveries'],
+            $log->query($this->project, $filters, 500, 500)['deliveries']);
+        $this->assertCount(501, $expected);
+
+        [$status, $body, $headers] = $this->visit('member', $filters, 'primer/project/'.$this->project.'/deliveries/export', 'export');
+        $this->assertSame(200, $status);
+        $this->assertSame('attachment; filename="primer-deliveries-'.$this->project.'.jsonl"', $headers['Content-Disposition']);
+        $this->assertStringEndsWith("\n", $body);
+        $lines = explode("\n", substr($body, 0, -1));
+        $this->assertSame($expected, array_map(static fn (string $line): array => json_decode($line, true, flags: JSON_THROW_ON_ERROR), $lines));
+    }
+
+    public function testJsonlExportAccess(): void
+    {
+        $this->record('Context', $this->users['member']);
+        [$status, , $headers, $output] = $this->visit('viewer', [], 'primer/project/'.$this->project.'/deliveries/export', 'export');
+        $this->assertSame(403, $status);
+        $this->assertArrayNotHasKey('Content-Disposition', $headers);
+        $this->assertSame('', $output);
+    }
+
+    private function createTask(string $title): int
+    {
+        return (int) $this->container['taskCreationModel']->create(['title' => $title, 'project_id' => $this->project]);
+    }
+
+    private function record(string $markdown, int $userId, ?int $taskId = null): void
     {
         $this->container['primerDeliveryLog']->record(
-            ['project_id' => $this->project, 'task_id' => $this->task],
+            ['project_id' => $this->project, 'task_id' => $taskId ?? $this->task],
             $userId, null, 8000, ['markdown' => $markdown], null, 10
         );
     }
@@ -163,33 +252,38 @@ final class DeliveryControllerTest extends Base
         $_SESSION['user'] = $this->container['userModel']->getById($this->users[$user]);
     }
 
-    private function visit(string $user, array $query = []): array
+    private function visit(string $user, array $query = [], ?string $path = null, string $action = 'task'): array
     {
         $this->signIn($user);
         $queryString = http_build_query($query);
         $this->container['request'] = new Request($this->container, [
             'REQUEST_METHOD' => 'GET',
             'PHP_SELF' => '/index.php',
-            'REQUEST_URI' => '/primer/task/'.$this->task.'/deliveries'.($queryString === '' ? '' : '?'.$queryString),
+            'REQUEST_URI' => '/'.($path ?? 'primer/task/'.$this->task.'/deliveries').($queryString === '' ? '' : '?'.$queryString),
             'QUERY_STRING' => $queryString,
         ], $query);
         $response = $this->getMockBuilder(Response::class)->setConstructorArgs([$this->container])
             ->onlyMethods(['send'])->getMock();
         $this->container['response'] = $response;
 
-        $controller = new DeliveryController($this->container);
+        $controller = $action === 'index' ? new ContextController($this->container) : new DeliveryController($this->container);
         $router = $this->container['router'];
         $router->dispatch();
         $this->assertSame('Primer', $router->getPlugin());
-        $this->assertSame('DeliveryController', $router->getController());
-        $this->assertSame('task', $router->getAction());
+        $this->assertSame($action === 'index' ? 'ContextController' : 'DeliveryController', $router->getController());
+        $this->assertSame($action, $router->getAction());
+        ob_start();
         try {
-            $controller->task();
+            $controller->{$action}();
         } catch (AccessForbiddenException $error) {
             (new AppController($this->container))->accessForbidden($error->hasLayout(), $error->getMessage());
+        } finally {
+            $output = ob_get_clean();
         }
 
-        return array_map(static fn (string $key) => (new ReflectionProperty(Response::class, $key))->getValue($response),
-            ['httpStatusCode', 'httpBody']);
+        [$status, $body, $headers] = array_map(static fn (string $key) => (new ReflectionProperty(Response::class, $key))->getValue($response),
+            ['httpStatusCode', 'httpBody', 'httpHeaders']);
+
+        return [$status, $body.$output, $headers, $output];
     }
 }

@@ -54,6 +54,8 @@ class Plugin extends Base
 
         $this->route->addRoute('primer/task/:task_id/preview', 'PreviewController', 'show', 'Primer');
         $this->route->addRoute('primer/task/:task_id/deliveries', 'DeliveryController', 'task', 'Primer');
+        $this->route->addRoute('primer/project/:project_id/deliveries', 'DeliveryController', 'project', 'Primer');
+        $this->route->addRoute('primer/project/:project_id/deliveries/export', 'DeliveryController', 'export', 'Primer');
         foreach ([
             'index' => 'primer/admin',
             'create' => 'primer/admin/new',
@@ -65,6 +67,11 @@ class Plugin extends Base
         }
 
         $access = new Access($this->container);
+        $this->helper->hook->attachCallable('template:primer:context:tabs', 'Primer:delivery/project',
+            fn (array $project): array => [
+                'navigationOnly' => true,
+                'canAudit' => $access->can((int) $this->userSession->getId(), (int) $project['id'], 'audit'),
+            ]);
         foreach (['template:project:dropdown', 'template:project-header:view-switcher', 'template:project:sidebar'] as $hook) {
             $this->helper->hook->attachCallable($hook, 'Primer:project/menu_item', fn (array $project): array => [
                 'canReadContext' => $access->can((int) $this->userSession->getId(), (int) $project['id'], 'read'),

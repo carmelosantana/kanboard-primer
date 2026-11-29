@@ -5,6 +5,7 @@ $formatDate = static fn (int $date): string => gmdate('Y-m-d H:i:s', $date).' UT
 <div class="page-header">
     <h2><?= t('Context') ?></h2>
 </div>
+<?= $this->hook->render('template:primer:context:tabs', ['project' => $project]) ?>
 <?php if (!empty($warnings)): ?>
     <div class="alert alert-warning" data-slot="callout" data-tone="warning" role="status">
         <?= $this->text->e(t('This doc contains possible secrets (%s). Consider using a Vault reference.', implode(', ', $warnings))) ?>

@@ -17,23 +17,33 @@ use Kanboard\Plugin\Primer\Model\SecretLint;
 final class AdminController extends BaseController
 {
     private const BUDGET_KEY = 'primer_default_budget';
+    private const RETENTION_KEY = 'primer_delivery_retention_days';
 
     public function index(): void
     {
         $this->requireAdmin();
         $budget = $this->configModel->get(self::BUDGET_KEY, 8000);
+        $retention = $this->configModel->get(self::RETENTION_KEY, 180);
         $error = '';
         $status = 200;
         if ($this->request->isPost()) {
             $this->checkCSRFForm();
             $submitted = filter_var($this->request->getRawValue(self::BUDGET_KEY), FILTER_VALIDATE_INT,
                 ['options' => ['min_range' => 1000, 'max_range' => PrimerApiModel::MAX_BUDGET]]);
+            $submittedRetention = filter_var($this->request->getRawValue(self::RETENTION_KEY) ?? $retention,
+                FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
             if ($submitted === false) {
                 $status = 400;
                 $error = t('Enter an integer between 1000 and %d.', PrimerApiModel::MAX_BUDGET);
-            } elseif (!$this->configModel->save([self::BUDGET_KEY => (string) $submitted])) {
+            } elseif ($submittedRetention === false) {
+                $status = 400;
+                $error = t('Enter a nonnegative integer for delivery log retention.');
+            } elseif (!$this->configModel->save([
+                self::BUDGET_KEY => (string) $submitted,
+                self::RETENTION_KEY => (string) $submittedRetention,
+            ])) {
                 $status = 500;
-                $error = t('Could not save the default budget.');
+                $error = t('Could not save Primer settings.');
             } else {
                 $this->redirectToSettings();
                 return;
@@ -46,6 +56,7 @@ final class AdminController extends BaseController
             'docs' => $this->globalDocs(),
             'budget' => $budget,
             'maxBudget' => PrimerApiModel::MAX_BUDGET,
+            'retention' => $retention,
             'warnings' => $warnings,
             'error' => $error,
         ], $status);
