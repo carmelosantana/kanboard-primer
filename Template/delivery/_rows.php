@@ -38,12 +38,16 @@
                         <td>
                             <?php if ($delivery['task_id'] !== null): ?>
                                 <a href="<?= $deliveryHref('PreviewController', 'show', ['task_id' => $delivery['task_id']], [
-                                    'as_of' => $delivery['first_seen'],
-                                ]) ?>">
+                                    'as_of' => $delivery['as_of'] ?? $delivery['first_seen'],
+                                ]) ?>" title="<?= $this->text->e(t('Open the context as of the %s',
+                                    $delivery['as_of'] === null ? t('delivery time') : t('snapshot time'))) ?>">
                                     <time datetime="<?= gmdate('c', $delivery['first_seen']) ?>"><?= gmdate('Y-m-d H:i:s', $delivery['first_seen']) ?> UTC</time>
                                 </a>
                             <?php else: ?>
                                 <time datetime="<?= gmdate('c', $delivery['first_seen']) ?>"><?= gmdate('Y-m-d H:i:s', $delivery['first_seen']) ?> UTC</time>
+                            <?php endif ?>
+                            <?php if ($delivery['as_of'] !== null): ?>
+                                <small class="primer-delivery-snapshot"><?= t('Snapshot') ?> <time datetime="<?= gmdate('c', $delivery['as_of']) ?>"><?= gmdate('Y-m-d H:i:s', $delivery['as_of']) ?> UTC</time></small>
                             <?php endif ?>
                         </td>
                         <td><time datetime="<?= gmdate('c', $delivery['last_seen']) ?>"><?= gmdate('Y-m-d H:i:s', $delivery['last_seen']) ?> UTC</time></td>

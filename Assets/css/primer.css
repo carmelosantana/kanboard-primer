@@ -87,3 +87,8 @@
 .primer-delivery-item-status {
     color: var(--muted-foreground, var(--color-medium, dimgray));
 }
+
+.primer-delivery-snapshot {
+    display: block;
+    color: var(--muted-foreground, var(--color-medium, dimgray));
+}
