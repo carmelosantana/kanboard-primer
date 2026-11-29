@@ -74,6 +74,27 @@ final class PreviewControllerTest extends Base
         }
     }
 
+    public function testLiveReplayAndOverflowPreviewsDoNotRecordDeliveries(): void
+    {
+        $this->container['primerDocModel']->create($this->project, [
+            'title' => 'Required guide', 'tier' => 'always', 'body' => str_repeat('Directions ', 1500),
+        ], $this->users['member']);
+        $this->now += 3600;
+
+        foreach ([
+            [[], true],
+            [['as_of' => (string) ($this->now - 1800)], true],
+            [['budget' => '4000'], false],
+        ] as [$query, $hasBundle]) {
+            [$status, $html] = $this->visit('member', $query);
+            $this->assertSame(200, $status);
+            $this->assertStringContainsString('Required guide', $html);
+            $this->assertSame($hasBundle, str_contains($html, 'data-primer-markdown'));
+        }
+
+        $this->assertSame(0, $this->container['db']->table('primer_deliveries')->count());
+    }
+
     public function testOverflowRendersItsListAndNoBundle(): void
     {
         $this->container['primerDocModel']->create($this->project, [

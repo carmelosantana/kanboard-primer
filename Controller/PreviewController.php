@@ -24,7 +24,7 @@ final class PreviewController extends BaseController
         $status = 200;
 
         try {
-            $bundle = (new PrimerApiModel($this->container))->bundle($task['project_id'], 0, $task['id'], $budget, $asOf);
+            $bundle = (new PrimerApiModel($this->container))->bundle($task['project_id'], 0, $task['id'], $budget, $asOf, record: false);
         } catch (AccessDeniedException) {
             throw new AccessForbiddenException();
         } catch (ContextOverflow $exception) {

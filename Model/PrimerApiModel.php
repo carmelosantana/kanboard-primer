@@ -13,7 +13,7 @@ final class PrimerApiModel extends Base
 {
     public const MAX_BUDGET = 200000;
 
-    public function bundle(mixed $projectId, mixed $swimlaneId, mixed $taskId, mixed $budget, mixed $asOf): array
+    public function bundle(mixed $projectId, mixed $swimlaneId, mixed $taskId, mixed $budget, mixed $asOf, bool $record = true): array
     {
         $userId = $this->requireUser();
         $budget = $this->integer($budget ?? 0, 'budget') ?: (int) $this->configModel->get('primer_default_budget', 8000);
@@ -77,16 +77,22 @@ final class PrimerApiModel extends Base
         }
 
         $started = ($this->primerTimer)();
+        $overflow = null;
         try {
             $result = $this->primerPacker->pack($resolved, $budget, $scope, $asOf !== null);
         } catch (ContextOverflow $error) {
-            $elapsed = ($this->primerTimer)() - $started;
-            $this->primerDeliveryLog->record($scope, $userId, $asOf, $budget, null, $error->data, $elapsed);
-            throw $error;
+            $result = null;
+            $overflow = $error;
         }
 
-        $elapsed = ($this->primerTimer)() - $started;
-        $this->primerDeliveryLog->record($scope, $userId, $asOf, $budget, $result, null, $elapsed);
+        if ($record) {
+            $elapsed = ($this->primerTimer)() - $started;
+            $this->primerDeliveryLog->record($scope, $userId, $asOf, $budget, $result, $overflow?->data, $elapsed);
+        }
+
+        if ($overflow !== null) {
+            throw $overflow;
+        }
 
         return $result + ['as_of' => $asOf ?? $now];
     }
