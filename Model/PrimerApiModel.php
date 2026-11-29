@@ -58,7 +58,7 @@ final class PrimerApiModel extends Base
             $scope['swimlane_id'] = $swimlaneId;
         }
 
-        $asOf = $this->timestamp($asOf);
+        $asOf = $this->timestamp($asOf, 'as_of', zeroIsUnset: true);
         $now = ($this->primerClock)();
         if ($asOf !== null && ($asOf < 0 || $asOf > $now)) {
             throw new InvalidArgumentException('as_of must be a past time');
@@ -231,8 +231,8 @@ final class PrimerApiModel extends Base
         }
         $taskId = $this->integer($taskId ?? 0, 'task_id');
         $userId = $this->integer($userId ?? 0, 'user_id');
-        $since = $this->timestamp($since, 'since');
-        $until = $this->timestamp($until, 'until');
+        $since = $this->timestamp($since, 'since', zeroIsUnset: true);
+        $until = $this->timestamp($until, 'until', zeroIsUnset: true);
         $limit = $this->integer($limit ?? 0, 'limit') ?: 100;
         $offset = $this->integer($offset ?? 0, 'offset');
         if ($limit > 500) {
@@ -283,14 +283,14 @@ final class PrimerApiModel extends Base
         return $int;
     }
 
-    private function timestamp(mixed $value, string $name = 'as_of'): ?int
+    private function timestamp(mixed $value, string $name, bool $zeroIsUnset): ?int
     {
         if ($value === null || $value === '') {
             return null;
         }
         $unix = is_int($value) || is_string($value) ? filter_var($value, FILTER_VALIDATE_INT) : false;
         if ($unix !== false) {
-            return $name === 'as_of' && $unix === 0 ? null : $unix;
+            return $zeroIsUnset && $unix === 0 ? null : $unix;
         }
         $message = $name.' must be an ISO 8601 date or Unix timestamp.';
         if (!is_string($value) || !preg_match('/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/D', $value)) {

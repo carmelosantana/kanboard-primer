@@ -189,7 +189,11 @@ class ProcedureTest extends Base
         ]));
         $this->assertSame(3, $filtered['total']);
         $this->assertSame([$since + 1], array_column($filtered['deliveries'], 'last_seen'));
-        $this->assertSame(0, $this->call('contextDeliveries', $project + ['until' => 0])['total']);
+        foreach (['until', 'since'] as $bound) {
+            foreach ([0, '0', '', null] as $value) {
+                $this->assertSame($page, $this->call('contextDeliveries', $project + [$bound => $value]));
+            }
+        }
 
         $filtered = $this->call('contextDeliveries', $project + ['task_id' => $task, 'user_id' => $this->users['member']]);
         $this->assertSame(1, $filtered['total']);
