@@ -57,10 +57,57 @@ class PackerTest extends Base
             'docs' => [
                 $this->summary(1, 'Zulu', 'always', 'project', true),
                 $this->summary(2, 'Alpha', 'always', 'project', true),
-                $this->summary(3, 'Notes — bot', 'optional', 'task', false, 3),
-                $this->summary(4, 'Retired', 'always', 'project', false),
+                $this->summary(3, 'Notes — bot', 'optional', 'task', false, 3, 'notes'),
+                $this->summary(4, 'Retired', 'always', 'project', false, kind: 'replaced'),
             ],
         ], $result);
+    }
+
+    public function testDocEntriesCarryKind(): void
+    {
+        $doc = $this->entry(1, 'Guide', 'always', 'project', 'Guide body');
+        $note = $this->entry(2, 'Notes', 'optional', 'task', '', kind: 'notes');
+        $note['revision']['entry_count'] = 1;
+        $retired = $this->entry(3, 'Retired', 'always', 'project', 'Retired body');
+        $this->container['hook']->on('primer:providers', fn (): array => [
+            $this->provider('live', static fn (): string => 'Live body'),
+        ]);
+
+        $result = $this->pack([
+            'docs' => [$doc],
+            'notes' => [$note],
+            'replaced' => [[
+                'doc' => $retired['doc'] + ['revision' => $retired['revision'], 'layer' => $retired['layer']],
+                'by' => $doc['doc'],
+            ]],
+        ]);
+
+        $this->assertSame([1, 2, 3, 'live'], array_column($result['docs'], 'id'));
+        $this->assertSame(['doc', 'notes', 'replaced', 'provider'], array_column($result['docs'], 'kind'));
+    }
+
+    public function testIncludedProviderCarriesSectionHash(): void
+    {
+        $this->container['hook']->on('primer:providers', fn (): array => [
+            $this->provider('live', static fn (): string => 'See ![[artifact:12@3]].'),
+            // This section fits initially but is dropped to make room for the failure diagnostic.
+            $this->provider('dropped', static fn (array $scope, int $budget): string => str_repeat('x', $budget * 3)),
+            $this->provider('failed', static fn (): string => throw new LogicException(), 'optional'),
+        ]);
+
+        $result = $this->pack(['docs' => [$this->entry(1, 'Guide', 'always', 'project', 'Guide body')]], 200);
+
+        $section = "\n\n## live (provider live · project)\n\nSee [artifact 12 v3](primer:embed/artifact/12@3).";
+        $this->assertStringEndsWith($section, $result['markdown']);
+        [$doc, $live, $dropped, $failed] = $result['docs'];
+        $this->assertTrue($live['included']);
+        $this->assertFalse($dropped['included']);
+        $this->assertFalse($failed['included']);
+        foreach ([$doc, $dropped, $failed] as $entry) {
+            $this->assertArrayNotHasKey('section_hash', $entry);
+        }
+        $this->assertArrayHasKey('section_hash', $live);
+        $this->assertSame(hash('sha256', $section), $live['section_hash']);
     }
 
     public function testExactUsableBoundaryAndOverflowBelowIt(): void
@@ -220,8 +267,17 @@ class PackerTest extends Base
         string $tier,
         string $layer,
         bool $included,
-        ?int $revision = 2
+        ?int $revision = 2,
+        string $kind = 'doc'
     ): array {
-        return compact('id', 'revision', 'title', 'tier', 'layer', 'included');
+        return compact('id', 'revision', 'title', 'tier', 'layer', 'included', 'kind');
+    }
+
+    private function provider(string $id, callable $render, string $tier = 'always'): array
+    {
+        return [
+            'id' => $id, 'title' => $id, 'description' => 'Live status', 'tier' => $tier, 'layer' => 'project',
+            'applies' => static fn (): bool => true, 'render' => $render,
+        ];
     }
 }

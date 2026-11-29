@@ -102,6 +102,11 @@ final class Packer
         if ($freeBytes < 0) {
             $this->checkBudget($maxBytes - $freeBytes, $budget, $usable, $requiredDocs);
         }
+        foreach ($sections as $key => $section) {
+            if (isset($rows[$key]['render'])) {
+                $rows[$key]['doc']['section_hash'] = hash('sha256', $section);
+            }
+        }
 
         $markdown = self::INDEX_HEADER;
         foreach ($rows as $row) {
@@ -161,7 +166,7 @@ final class Packer
     {
         $rows = [];
         foreach ($resolved['docs'] ?? [] as $entry) {
-            $row = $this->docRow($entry['doc'], $entry['revision'], $entry['layer']);
+            $row = $this->docRow($entry['doc'], $entry['revision'], $entry['layer'], 'doc');
             ['id' => $id, 'title' => $title, 'revision' => $revision, 'layer' => $layer] = $row['doc'];
             $title = $this->singleLine($title);
             $body = $entry['revision']['body'];
@@ -174,17 +179,17 @@ final class Packer
             $count = $entry['revision']['entry_count'];
             $doc['description'] = "$count entries";
             $doc['tier'] = 'optional';
-            $rows[] = $this->docRow($doc, $entry['revision'], $entry['layer']);
+            $rows[] = $this->docRow($doc, $entry['revision'], $entry['layer'], 'notes');
         }
         foreach ($resolved['replaced'] ?? [] as $entry) {
             $doc = $entry['doc'];
-            $row = $this->docRow($doc, $doc['revision'], $doc['layer']);
+            $row = $this->docRow($doc, $doc['revision'], $doc['layer'], 'replaced');
             $row['line'] .= ' · replaced by '.$this->indexText($entry['by']['title']);
             $rows[] = $row;
         }
         foreach ($this->providers?->collect() ?? [] as $provider) {
             ['id' => $id, 'title' => $title, 'layer' => $layer] = $provider;
-            $row = $this->indexRow($provider, null, $layer, 'primer:provider/'.$id);
+            $row = $this->indexRow($provider, null, $layer, 'primer:provider/'.$id, 'provider');
             try {
                 $applies = $provider['applies']($scope);
                 if (!is_bool($applies)) {
@@ -209,22 +214,22 @@ final class Packer
         return $rows;
     }
 
-    private function docRow(array $doc, array $revision, string $layer): array
+    private function docRow(array $doc, array $revision, string $layer, string $kind): array
     {
         $doc['id'] = (int) $doc['id'];
         $number = (int) $revision['number'];
 
-        return $this->indexRow($doc, $number, $layer, "primer:doc/{$doc['id']}@$number");
+        return $this->indexRow($doc, $number, $layer, "primer:doc/{$doc['id']}@$number", $kind);
     }
 
-    private function indexRow(array $source, ?int $revision, string $layer, string $link): array
+    private function indexRow(array $source, ?int $revision, string $layer, string $link, string $kind): array
     {
         ['id' => $id, 'title' => $title, 'tier' => $tier, 'description' => $description] = $source;
         $included = false;
 
         return [
             'line' => '- ['.$this->indexText($title)."]($link) — ".$this->indexText($description)." · $tier · $layer",
-            'doc' => compact('id', 'revision', 'title', 'tier', 'layer', 'included'),
+            'doc' => compact('id', 'revision', 'title', 'tier', 'layer', 'included', 'kind'),
         ];
     }
 

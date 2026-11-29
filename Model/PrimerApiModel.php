@@ -76,7 +76,19 @@ final class PrimerApiModel extends Base
             }
         }
 
-        return $this->primerPacker->pack($resolved, $budget, $scope, $asOf !== null) + ['as_of' => $asOf ?? $now];
+        $started = ($this->primerTimer)();
+        try {
+            $result = $this->primerPacker->pack($resolved, $budget, $scope, $asOf !== null);
+        } catch (ContextOverflow $error) {
+            $elapsed = ($this->primerTimer)() - $started;
+            $this->primerDeliveryLog->record($scope, $userId, $asOf, $budget, null, $error->data, $elapsed);
+            throw $error;
+        }
+
+        $elapsed = ($this->primerTimer)() - $started;
+        $this->primerDeliveryLog->record($scope, $userId, $asOf, $budget, $result, null, $elapsed);
+
+        return $result + ['as_of' => $asOf ?? $now];
     }
 
     public function doc(mixed $docId, mixed $projectId, mixed $title, mixed $revision): ?array

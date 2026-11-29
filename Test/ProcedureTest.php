@@ -47,8 +47,117 @@ class ProcedureTest extends Base
             $this->assertSame((int) ceil(strlen($bundle['markdown']) / 3), $bundle['tokens_estimate']);
             $this->assertSame([[
                 'id' => $id, 'revision' => 1, 'title' => 'Runbook',
-                'tier' => 'always', 'layer' => 'project', 'included' => true,
+                'tier' => 'always', 'layer' => 'project', 'included' => true, 'kind' => 'doc',
             ]], $bundle['docs']);
+        }
+    }
+
+    public function testContextGetRecordsDelivery(): void
+    {
+        $this->loginAs('bot');
+        $task = $this->task($this->project);
+        $docId = $this->doc('Runbook', body: 'Restart the worker.', tier: 'always');
+        $events = [];
+        $timer = $this->container['primerTimer'];
+        $this->container['primerTimer'] = $this->container->protect(static function () use ($timer, &$events): int {
+            $events[] = 'timer';
+
+            return $timer();
+        });
+        $this->container['hook']->on('primer:providers', static function () use (&$events): array {
+            return [[
+                'id' => 'test:status', 'title' => 'Status', 'description' => 'Live status',
+                'tier' => 'always', 'layer' => 'task', 'applies' => static fn (): bool => true,
+                'render' => static function () use (&$events): string {
+                    $events[] = 'render';
+
+                    return 'Ready.';
+                },
+            ]];
+        });
+
+        $bundle = $this->call('contextGet', ['task_id' => $task]);
+
+        $this->assertSame(['markdown', 'tokens_estimate', 'budget', 'docs', 'as_of'], array_keys($bundle));
+        $this->assertSame(self::NOW, $bundle['as_of']);
+        $this->assertSame(['timer', 'render', 'timer'], $events);
+        $sectionHash = hash('sha256', "\n\n## Status (provider test:status · task)\n\nReady.");
+        $this->assertSame([
+            ['id' => $docId, 'revision' => 1, 'title' => 'Runbook', 'tier' => 'always',
+                'layer' => 'project', 'included' => true, 'kind' => 'doc'],
+            ['id' => 'test:status', 'revision' => null, 'title' => 'Status', 'tier' => 'always',
+                'layer' => 'task', 'included' => true, 'kind' => 'provider', 'section_hash' => $sectionHash],
+        ], $bundle['docs']);
+
+        $delivery = $this->onlyDelivery();
+        $this->assertSame($this->project, $delivery['project_id']);
+        $this->assertSame($this->swimlanes['Default'], $delivery['swimlane_id']);
+        $this->assertSame($task, $delivery['task_id']);
+        $this->assertSame($this->users['bot'], $delivery['user_id']);
+        $this->assertNull($delivery['as_of']);
+        $this->assertSame(self::TIMER_STEP_MS, $delivery['duration_ms']);
+        $this->assertSame('ok', $delivery['outcome']);
+        $this->assertSame(8000, $delivery['budget']);
+        $this->assertSame($bundle['tokens_estimate'], $delivery['tokens_estimate']);
+        $this->assertSame(hash('sha256', $bundle['markdown']), $delivery['markdown_hash']);
+        $this->assertSame(['doc', 'provider'], array_column($delivery['items'], 'kind'));
+        $this->assertSame($docId, $delivery['items'][0]['doc_id']);
+        $this->assertSame(1, $delivery['items'][0]['revision']);
+        $this->assertSame('test:status', $delivery['items'][1]['provider_id']);
+        $this->assertSame($sectionHash, $delivery['items'][1]['section_hash']);
+    }
+
+    public function testDeniedAndBadArgsNotRecorded(): void
+    {
+        $task = $this->task($this->project);
+        $deliveries = $this->container['db']->table('primer_deliveries');
+        $this->loginAs('outsider');
+        $this->assertDenied('contextGet', ['task_id' => $task]);
+        $this->assertSame(0, $deliveries->count());
+
+        $this->loginAs('bot');
+        foreach ([
+            [[], 'project_id or task_id is required.'],
+            [['task_id' => $task, 'swimlane_id' => $this->swimlanes['Design']], 'task is not in swimlane'],
+        ] as [$params, $message]) {
+            $error = $this->rpcError('contextGet', $params);
+            $this->assertSame(-32602, $error['code']);
+            $this->assertSame($message, $error['data']);
+            $this->assertSame(0, $deliveries->count());
+        }
+    }
+
+    public function testReplayRecordedWithAsOf(): void
+    {
+        $this->loginAs('bot');
+        $asOf = self::NOW - 3600;
+        $bundle = $this->call('contextGet', ['project_id' => $this->project, 'as_of' => $asOf]);
+
+        $this->assertSame($asOf, $bundle['as_of']);
+        $this->assertSame($asOf, $this->onlyDelivery()['as_of']);
+    }
+
+    public function testLogFailureStillDelivers(): void
+    {
+        $this->loginAs('bot');
+        $id = $this->doc('Runbook', body: 'Restart the worker.', tier: 'always');
+        $logger = $this->getMockBuilder(Psr\Log\AbstractLogger::class)
+            ->addMethods(['getLevel'])->onlyMethods(['log'])->getMock();
+        $logger->method('getLevel')->willReturn(Psr\Log\LogLevel::WARNING);
+        $logger->expects($this->once())->method('log')->with(
+            Psr\Log\LogLevel::WARNING,
+            "Primer: delivery log write failed (PDOException) project {$this->project} task 0",
+            []
+        );
+        $this->container['logger']->setLogger($logger);
+        $pdo = $this->container['db']->getConnection();
+        $pdo->exec('ALTER TABLE primer_deliveries RENAME TO primer_deliveries_unavailable');
+        try {
+            $bundle = $this->call('contextGet', ['project_id' => $this->project]);
+            $this->assertSame([$id], array_column($bundle['docs'], 'id'));
+            $this->assertStringContainsString('Restart the worker.', $bundle['markdown']);
+        } finally {
+            $pdo->exec('ALTER TABLE primer_deliveries_unavailable RENAME TO primer_deliveries');
         }
     }
 
@@ -261,7 +370,7 @@ class ProcedureTest extends Base
         $this->call('contextGet', ['task_id' => $task, 'swimlane_id' => $this->swimlanes['Design']]);
     }
 
-    public function testOverflowIsSerializedWithTheFrozenCodeAndData(): void
+    public function testOverflowRecordedAndRethrown(): void
     {
         $id = $this->doc('Runbook', body: str_repeat('body ', 100), tier: 'always');
         $error = $this->rpcError('contextGet', ['project_id' => $this->project, 'budget' => 10]);
@@ -275,6 +384,13 @@ class ProcedureTest extends Base
             'id' => $id, 'title' => 'Runbook', 'layer' => 'project',
             'tokens' => (int) ceil(strlen("\n\n## Runbook (doc $id r1 · project)\n\n".str_repeat('body ', 100)) / 3),
         ]], $data['docs']);
+        $delivery = $this->onlyDelivery();
+        $this->assertSame('overflow', $delivery['outcome']);
+        $this->assertSame(10, $delivery['budget']);
+        $this->assertSame($data['needed'], $delivery['overflow_needed']);
+        $this->assertSame($data['usable'], $delivery['overflow_usable']);
+        $this->assertSame(self::TIMER_STEP_MS, $delivery['duration_ms']);
+        $this->assertSame([], $delivery['items']);
     }
 
     public function testDocReadsPreferProjectTitlesAndFallBackToGlobal(): void
@@ -644,6 +760,14 @@ class ProcedureTest extends Base
         $this->assertSame(self::METHODS, $methods);
         $this->expectException(BadFunctionCallException::class);
         $this->call('contextDocCreate', ['project_id' => $this->project]);
+    }
+
+    private function onlyDelivery(): array
+    {
+        $page = $this->container['primerDeliveryLog']->query($this->project, [], 10, 0);
+        $this->assertSame(1, $page['total']);
+
+        return $page['deliveries'][0];
     }
 
     private function loginAs(string $user): void
