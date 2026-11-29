@@ -2,7 +2,7 @@
 
 ## 1.1.0 — Unreleased
 
-- **Delivery log.** `contextGet` and MCP `context_read` action `get` record the caller, scope, document revisions, provider hashes, token budget and estimates, timing, and the outcome of live and replay requests. The log stores metadata only and omits document titles, bodies, provider text, and exception messages. Matching repeat deliveries increase the count on the latest entry. Primer keeps deliveries for 180 days by default, with an admin setting to keep them indefinitely. Project members, project managers, and app admins can read the log on the task’s **What agents saw** page or the project Context **Deliveries** tab, query it through `contextDeliveries` or the MCP `context_read` action `deliveries`, and download filtered rows as JSONL.
+- **Delivery log.** `contextGet` and MCP `context_read` action `get` record the caller, scope, document revisions, provider hashes, token budget and estimates, timing, and the outcome of live and replay requests. The log stores metadata only and omits document titles, bodies, provider text, and exception messages. Repeat deliveries with the same budget, replay time, outcome and hash increase the count on the latest entry. Primer keeps deliveries for 180 days by default, with an admin setting to keep them indefinitely. Project members, project managers, and app admins can read the log on the task’s **What agents saw** page or the project Context **Deliveries** tab, query it through `contextDeliveries` or the MCP `context_read` action `deliveries`, and download filtered rows as JSONL (up to 10,000 rows, then a truncation line).
 
 ## 1.0.0 — 2026-11-27
 
