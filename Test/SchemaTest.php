@@ -69,6 +69,111 @@ class SchemaTest extends Base
         }
     }
 
+    public function testDeliveryTablesExist(): void
+    {
+        $taskId = $this->createDeliveryTask();
+        $deliveryId = $this->insertDelivery($taskId);
+        $expected = [
+            'id' => $deliveryId,
+            'project_id' => $this->project,
+            'swimlane_id' => $this->swimlanes['Default'],
+            'task_id' => $taskId,
+            'user_id' => $this->users['member'],
+            'as_of' => 4102444700,
+            'budget' => 1000,
+            'tokens_estimate' => 150,
+            'markdown_hash' => hash('sha256', self::BODY),
+            'markdown_bytes' => strlen(self::BODY),
+            'outcome' => 'ok',
+            'overflow_needed' => null,
+            'overflow_usable' => null,
+            'count' => 1,
+            'duration_ms' => 12,
+            'first_seen' => 4102444800,
+            'last_seen' => 4102444801,
+        ];
+        $this->assertEquals($expected, $this->pdo->query('SELECT * FROM primer_deliveries')->fetch(PDO::FETCH_ASSOC));
+
+        $doc = [
+            'delivery_id' => $deliveryId,
+            'position' => 0,
+            'kind' => 'doc',
+            'doc_id' => $this->docId,
+            'revision' => 1,
+            'provider_id' => null,
+            'section_hash' => null,
+            'tier' => 'always',
+            'layer' => 'project',
+            'included' => 1,
+        ];
+        $provider = [
+            'delivery_id' => $deliveryId,
+            'position' => 1,
+            'kind' => 'provider',
+            'doc_id' => null,
+            'revision' => null,
+            'provider_id' => 'example',
+            'section_hash' => hash('sha256', 'Example section'),
+            'tier' => 'optional',
+            'layer' => 'task',
+            'included' => 1,
+        ];
+        $this->insertDeliveryItem($doc);
+        $this->insertDeliveryItem($provider);
+        $items = $this->pdo->query('SELECT * FROM primer_delivery_items ORDER BY position')->fetchAll(PDO::FETCH_ASSOC);
+
+        $this->assertCount(2, $items);
+        $this->assertGreaterThan(0, (int) $items[0]['id']);
+        $this->assertGreaterThan(0, (int) $items[1]['id']);
+        $this->assertNotEquals($items[0]['id'], $items[1]['id']);
+        unset($items[0]['id'], $items[1]['id']);
+        $this->assertEquals([$doc, $provider], $items);
+    }
+
+    public function testProjectDeleteCascadesDeliveries(): void
+    {
+        if (DB_DRIVER === 'sqlite') {
+            $this->pdo->exec('PRAGMA foreign_keys = ON');
+            $this->assertSame(1, (int) $this->pdo->query('PRAGMA foreign_keys')->fetchColumn());
+        }
+
+        $deliveryId = $this->insertDelivery();
+        $this->insertDeliveryItem([
+            'delivery_id' => $deliveryId,
+            'position' => 0,
+            'kind' => 'doc',
+            'doc_id' => $this->docId,
+            'revision' => 1,
+            'provider_id' => null,
+            'section_hash' => null,
+            'tier' => 'always',
+            'layer' => 'project',
+            'included' => 1,
+        ]);
+
+        $this->pdo->prepare('DELETE FROM projects WHERE id = ?')->execute([$this->project]);
+
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM primer_deliveries')->fetchColumn());
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM primer_delivery_items')->fetchColumn());
+    }
+
+    public function testTaskDeleteKeepsDeliveries(): void
+    {
+        $taskId = $this->createDeliveryTask();
+        $deliveryId = $this->insertDelivery($taskId);
+
+        $this->pdo->prepare('DELETE FROM tasks WHERE id = ?')->execute([$taskId]);
+
+        $delivery = $this->pdo->prepare('SELECT task_id FROM primer_deliveries WHERE id = ?');
+        $delivery->execute([$deliveryId]);
+        $this->assertSame($taskId, (int) $delivery->fetchColumn());
+    }
+
+    public function testSchemaVersionIsTwo(): void
+    {
+        $this->assertSame(2, \Kanboard\Plugin\Primer\Schema\VERSION);
+    }
+
     public function testDocRemovalTimestampDefaultsToNullAndSupportsDatesBeyond2038(): void
     {
         $this->assertNull($this->pdo->query('SELECT removed_at FROM primer_docs')->fetchColumn());
@@ -112,6 +217,51 @@ class SchemaTest extends Base
 
         $this->assertSame([], $this->matchingDocs('zirconium'));
         $this->assertSame([$this->docId], $this->matchingDocs('tungsten'));
+    }
+
+    private function createDeliveryTask(): int
+    {
+        $taskId = (int) $this->container['taskCreationModel']->create([
+            'title' => 'Review context',
+            'project_id' => $this->project,
+        ]);
+        $this->assertGreaterThan(0, $taskId);
+
+        return $taskId;
+    }
+
+    private function insertDelivery(?int $taskId = null): int
+    {
+        $this->pdo->prepare('INSERT INTO primer_deliveries
+            (project_id, swimlane_id, task_id, user_id, as_of, budget, tokens_estimate,
+             markdown_hash, markdown_bytes, outcome, overflow_needed, overflow_usable,
+             duration_ms, first_seen, last_seen)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)')
+            ->execute([
+                $this->project,
+                $taskId === null ? null : $this->swimlanes['Default'],
+                $taskId,
+                $this->users['member'],
+                4102444700,
+                1000,
+                150,
+                hash('sha256', self::BODY),
+                strlen(self::BODY),
+                'ok',
+                12,
+                4102444800,
+                4102444801,
+            ]);
+
+        return (int) $this->pdo->query('SELECT id FROM primer_deliveries')->fetchColumn();
+    }
+
+    private function insertDeliveryItem(array $item): void
+    {
+        $this->pdo->prepare('INSERT INTO primer_delivery_items
+            (delivery_id, position, kind, doc_id, revision, provider_id, section_hash, tier, layer, included)
+            VALUES (:delivery_id, :position, :kind, :doc_id, :revision, :provider_id, :section_hash, :tier, :layer, :included)')
+            ->execute($item);
     }
 
     private function insertRevision(): void

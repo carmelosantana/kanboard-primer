@@ -2,7 +2,7 @@
 
 namespace Kanboard\Plugin\Primer\Schema;
 
-const VERSION = 1;
+const VERSION = 2;
 
 function version_1($pdo): void
 {
@@ -63,4 +63,46 @@ function version_1($pdo): void
     $pdo->exec('CREATE TRIGGER IF NOT EXISTS primer_revisions_fts_delete AFTER DELETE ON primer_revisions BEGIN
         DELETE FROM primer_fts WHERE rowid = OLD.id;
     END');
+}
+
+function version_2($pdo): void
+{
+    $pdo->exec('CREATE TABLE IF NOT EXISTS primer_deliveries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        swimlane_id INTEGER NULL,
+        task_id INTEGER NULL,
+        user_id INTEGER NOT NULL,
+        as_of BIGINT NULL,
+        budget INTEGER NOT NULL,
+        tokens_estimate INTEGER NOT NULL,
+        markdown_hash CHAR(64) NOT NULL,
+        markdown_bytes INTEGER NOT NULL,
+        outcome VARCHAR(16) NOT NULL,
+        overflow_needed INTEGER NULL,
+        overflow_usable INTEGER NULL,
+        count INTEGER NOT NULL DEFAULT 1,
+        duration_ms INTEGER NOT NULL,
+        first_seen BIGINT NOT NULL,
+        last_seen BIGINT NOT NULL
+    )');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS primer_deliveries_project_seen_idx ON primer_deliveries(project_id, last_seen)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS primer_deliveries_task_seen_idx ON primer_deliveries(task_id, last_seen)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS primer_deliveries_user_project_seen_idx ON primer_deliveries(user_id, project_id, last_seen)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS primer_deliveries_seen_idx ON primer_deliveries(last_seen)');
+
+    $pdo->exec('CREATE TABLE IF NOT EXISTS primer_delivery_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        delivery_id INTEGER NOT NULL REFERENCES primer_deliveries(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        kind VARCHAR(16) NOT NULL,
+        doc_id INTEGER NULL,
+        revision INTEGER NULL,
+        provider_id VARCHAR(64) NULL,
+        section_hash CHAR(64) NULL,
+        tier VARCHAR(16) NOT NULL,
+        layer VARCHAR(16) NOT NULL,
+        included INTEGER NOT NULL
+    )');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS primer_delivery_items_delivery_idx ON primer_delivery_items(delivery_id)');
 }
