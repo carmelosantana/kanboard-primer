@@ -6,6 +6,7 @@ use Kanboard\Core\Plugin\Base;
 use Kanboard\Plugin\Primer\Api\PrimerProcedure;
 use Kanboard\Plugin\Primer\Model\Access;
 use Kanboard\Plugin\Primer\Model\Clock;
+use Kanboard\Plugin\Primer\Model\DeliveryLog;
 use Kanboard\Plugin\Primer\Model\DocModel;
 use Kanboard\Plugin\Primer\Model\Packer;
 use Kanboard\Plugin\Primer\Model\PrimerApiModel;
@@ -18,6 +19,10 @@ class Plugin extends Base
         if (!isset($this->container['primerClock'])) {
             $this->container['primerClock'] = $this->container->protect(new Clock(static fn (): int => time()));
         }
+        if (!isset($this->container['primerTimer'])) {
+            $this->container['primerTimer'] = $this->container->protect(static fn (): int => intdiv(hrtime(true), 1_000_000));
+        }
+        $this->container['primerDeliveryLog'] = static fn ($container): DeliveryLog => new DeliveryLog($container);
         $this->container['primerDocModel'] = static fn ($container): DocModel => new DocModel($container);
         $this->container['primerPacker'] = static fn ($container): Packer => new Packer(new Providers($container));
 
