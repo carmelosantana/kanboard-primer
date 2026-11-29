@@ -173,6 +173,107 @@ class DeliveryLogTest extends Base
         $this->assertSame([false, false], $this->log->emittedDuringTransaction);
     }
 
+    public function testPruneDeletesOlderThanRetention(): void
+    {
+        $config = $this->container['configModel'];
+        $this->assertFalse($config->exists('primer_delivery_retention_days'));
+        $this->assertFalse($config->exists('primer_delivery_pruned_at'));
+        $old = $this->insertDelivery($this->project, self::NOW - 181 * 86400);
+        $recent = $this->insertDelivery($this->project, self::NOW - 179 * 86400);
+        $boundary = $this->insertDelivery($this->project, self::NOW - 180 * 86400);
+        $db = $this->container['db'];
+        $pdo = $db->getConnection();
+
+        // Prove that the prune deletes items explicitly even without an FK cascade.
+        $foreignKeys = DB_DRIVER === 'sqlite' && (bool) $pdo->query('PRAGMA foreign_keys')->fetchColumn();
+        if ($foreignKeys) {
+            $pdo->exec('PRAGMA foreign_keys = OFF');
+        }
+        try {
+            $this->record($this->bundle('Current'));
+        } finally {
+            if ($foreignKeys) {
+                $pdo->exec('PRAGMA foreign_keys = ON');
+            }
+        }
+
+        $this->assertFalse($db->table('primer_deliveries')->eq('id', $old)->exists());
+        $this->assertSame(0, $db->table('primer_delivery_items')->eq('delivery_id', $old)->count());
+        $this->assertTrue($db->table('primer_deliveries')->eq('id', $recent)->exists());
+        $this->assertSame(1, $db->table('primer_delivery_items')->eq('delivery_id', $recent)->count());
+        $this->assertTrue($db->table('primer_deliveries')->eq('id', $boundary)->exists());
+        $this->assertSame(self::NOW, (int) $config->getOption('primer_delivery_pruned_at'));
+    }
+
+    public function testPruneRunsAtMostHourly(): void
+    {
+        $this->record($this->bundle('Current'));
+        $old = $this->insertDelivery($this->project, self::NOW - 181 * 86400);
+        $deliveries = $this->container['db']->table('primer_deliveries');
+        $config = $this->container['configModel'];
+
+        $this->now += 59 * 60;
+        $this->record($this->bundle('Current'));
+        $this->assertTrue($deliveries->eq('id', $old)->exists());
+        $this->assertSame(self::NOW, (int) $config->getOption('primer_delivery_pruned_at'));
+
+        $this->now += 60;
+        $this->record($this->bundle('Current'));
+        $this->assertFalse($deliveries->exists());
+        $this->assertSame($this->now, (int) $config->getOption('primer_delivery_pruned_at'));
+    }
+
+    public function testRetentionZeroKeepsForever(): void
+    {
+        $config = $this->container['configModel'];
+        $this->assertTrue($config->save(['primer_delivery_retention_days' => '0']));
+        $old = $this->insertDelivery($this->project, self::NOW - 10 * 365 * 86400);
+
+        $this->record($this->bundle('Current'));
+
+        $this->assertTrue($this->container['db']->table('primer_deliveries')->eq('id', $old)->exists());
+        $this->assertFalse($config->exists('primer_delivery_pruned_at'));
+    }
+
+    public function testPruneIsScopedToNothingElse(): void
+    {
+        $this->now = self::NOW - 181 * 86400;
+        $this->container['primerDocModel']->create($this->otherProject, [
+            'title' => 'Handbook', 'body' => 'Project reference',
+        ], $this->users['outsider']);
+        $old = $this->insertDelivery($this->otherProject, $this->now);
+        $db = $this->container['db'];
+        $this->now = self::NOW;
+
+        $this->record($this->bundle('Current'));
+
+        $this->assertFalse($db->table('primer_deliveries')->eq('id', $old)->exists());
+        $this->assertSame(0, $db->table('primer_delivery_items')->eq('delivery_id', $old)->count());
+        $this->assertSame(1, $db->table('primer_docs')->count());
+        $this->assertSame(1, $db->table('primer_revisions')->count());
+    }
+
+    public function testRecordFailureIsSwallowedAndWarned(): void
+    {
+        $logger = $this->getMockBuilder(Psr\Log\AbstractLogger::class)
+            ->addMethods(['getLevel'])->onlyMethods(['log'])->getMock();
+        $logger->method('getLevel')->willReturn(Psr\Log\LogLevel::WARNING);
+        $logger->expects($this->once())->method('log')->with(
+            Psr\Log\LogLevel::WARNING,
+            "Primer: delivery log write failed (PDOException) project {$this->project} task 21",
+            []
+        );
+        $this->container['logger']->setLogger($logger);
+        $pdo = $this->container['db']->getConnection();
+        $pdo->exec('ALTER TABLE primer_deliveries RENAME TO primer_deliveries_unavailable');
+        try {
+            $this->record($this->bundle('Current'));
+            $this->assertFalse($pdo->inTransaction());
+        } finally {
+            $pdo->exec('ALTER TABLE primer_deliveries_unavailable RENAME TO primer_deliveries');
+        }
+    }
+
     public function testQueryFiltersAndOrders(): void
     {
         $result = $this->bundle('Same');
@@ -217,6 +318,24 @@ class DeliveryLogTest extends Base
     {
         $scope = ['project_id' => $this->project, 'task_id' => $task, 'swimlane_id' => $swimlane];
         $this->log->record($scope, $user ?? $this->users['member'], $asOf, 500, $result, null, $duration);
+    }
+
+    private function insertDelivery(int $projectId, int $lastSeen): int
+    {
+        $db = $this->container['db'];
+        $this->assertTrue($db->table('primer_deliveries')->insert([
+            'project_id' => $projectId, 'user_id' => $this->users['member'],
+            'budget' => 500, 'tokens_estimate' => 23, 'markdown_hash' => hash('sha256', 'Old'),
+            'markdown_bytes' => 3, 'outcome' => 'ok', 'duration_ms' => 40,
+            'first_seen' => $lastSeen - 3 * 86400, 'last_seen' => $lastSeen,
+        ]));
+        $id = (int) $db->getLastId();
+        $this->assertTrue($db->table('primer_delivery_items')->insert([
+            'delivery_id' => $id, 'position' => 0, 'kind' => 'doc', 'doc_id' => 19, 'revision' => 3,
+            'tier' => 'always', 'layer' => 'project', 'included' => 1,
+        ]));
+
+        return $id;
     }
 
     private function assertRepeat(int $count, int $lastSeen): void

@@ -19,33 +19,40 @@ class DeliveryLog extends Base
         int $durationMs
     ): void {
         $projectId = $scope['project_id'];
-        $swimlaneId = $scope['swimlane_id'] ?? null;
         $taskId = $scope['task_id'] ?? null;
-        $markdown = $result['markdown'] ?? '';
-        $outcome = $overflow === null ? 'ok' : 'overflow';
-        if ($overflow !== null) {
-            ksort($overflow);
-            $hash = hash('sha256', json_encode($overflow, JSON_THROW_ON_ERROR));
-        } else {
-            $hash = hash('sha256', $markdown);
-        }
-
-        $pdo = $this->db->getConnection();
-        $pdo->beginTransaction();
+        $pdo = null;
         try {
+            $swimlaneId = $scope['swimlane_id'] ?? null;
+            $markdown = $result['markdown'] ?? '';
+            $outcome = $overflow === null ? 'ok' : 'overflow';
+            if ($overflow !== null) {
+                ksort($overflow);
+                $hash = hash('sha256', json_encode($overflow, JSON_THROW_ON_ERROR));
+            } else {
+                $hash = hash('sha256', $markdown);
+            }
+
+            $connection = $this->db->getConnection();
+            $connection->beginTransaction();
+            $pdo = $connection;
             if (DB_DRIVER === 'sqlite') {
                 // Acquire the write lock before selecting to avoid upgrading a read transaction.
                 $pdo->exec('UPDATE primer_deliveries SET count = count WHERE 1 = 0');
             }
             $now = ($this->primerClock)();
             $latest = $this->latestDelivery($projectId, $swimlaneId, $taskId, $userId, $asOf);
+            $count = 0;
             if ($latest !== false && $latest['outcome'] === $outcome && $latest['markdown_hash'] === $hash) {
                 $id = $latest['id'];
-                $this->execute('UPDATE primer_deliveries SET count = count + 1, last_seen = ?,
+                $updated = $this->execute('UPDATE primer_deliveries SET count = count + 1, last_seen = ?,
                     duration_ms = CASE WHEN duration_ms < ? THEN ? ELSE duration_ms END WHERE id = ?',
                     [$now, $durationMs, $durationMs, $id]);
-                $count = (int) $this->execute('SELECT count FROM primer_deliveries WHERE id = ?', [$id])->fetchColumn();
-            } else {
+                if ($updated->rowCount() > 0) {
+                    $count = (int) $this->execute('SELECT count FROM primer_deliveries WHERE id = ?', [$id])->fetchColumn();
+                }
+            }
+            // A concurrent prune may have removed the repeat candidate after the lookup.
+            if ($count === 0) {
                 $this->execute('INSERT INTO primer_deliveries
                     (project_id, swimlane_id, task_id, user_id, as_of, budget, tokens_estimate, markdown_hash, markdown_bytes,
                      outcome, overflow_needed, overflow_usable, duration_ms, first_seen, last_seen)
@@ -58,21 +65,53 @@ class DeliveryLog extends Base
                 $count = 1;
             }
             $pdo->commit();
+
+            $this->emit([
+                'project_id' => $projectId,
+                'task_id' => $taskId,
+                'user_id' => $userId,
+                'outcome' => $outcome,
+                'markdown_hash' => $hash,
+                'count' => $count,
+            ]);
+            $this->prune($pdo, $now);
         } catch (Throwable $error) {
-            if ($pdo->inTransaction()) {
+            if ($pdo?->inTransaction()) {
                 $pdo->rollBack();
             }
-            throw $error;
+            $this->logger->warning('Primer: delivery log write failed ('.$error::class.") project $projectId task ".($taskId ?? 0));
+        }
+    }
+
+    private function prune(PDO $pdo, int $now): void
+    {
+        $retention = filter_var($this->configModel->getOption('primer_delivery_retention_days', 180),
+            FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+        $retention = $retention === false ? 180 : $retention;
+        $marker = 'primer_delivery_pruned_at';
+        if ($retention === 0 || $now - (int) $this->configModel->getOption($marker, 0) < 3600) {
+            return;
         }
 
-        $this->emit([
-            'project_id' => $projectId,
-            'task_id' => $taskId,
-            'user_id' => $userId,
-            'outcome' => $outcome,
-            'markdown_hash' => $hash,
-            'count' => $count,
-        ]);
+        $pdo->beginTransaction();
+        // Serialize the prune across requests, including the first run before the marker exists.
+        $option = $this->db->escapeIdentifier('option');
+        $value = $this->db->escapeIdentifier('value');
+        $insert = DB_DRIVER === 'mysql' ? "ON DUPLICATE KEY UPDATE $value = $value" : "ON CONFLICT ($option) DO NOTHING";
+        $this->execute("INSERT INTO settings ($option, $value) VALUES (?, '0') $insert", [$marker]);
+        $lock = DB_DRIVER === 'sqlite' ? '' : ' FOR UPDATE';
+        $prunedAt = (int) $this->execute("SELECT $value FROM settings WHERE $option = ?".$lock, [$marker])->fetchColumn();
+        if ($now - $prunedAt >= 3600) {
+            $cutoff = (int) max(PHP_INT_MIN, $now - $retention * 86400);
+            // Hold expired parent rows stable while explicitly deleting their children.
+            $this->execute('UPDATE primer_deliveries SET last_seen = last_seen WHERE last_seen < ?', [$cutoff]);
+            $this->execute('DELETE FROM primer_delivery_items WHERE delivery_id IN (
+                SELECT id FROM primer_deliveries WHERE last_seen < ?
+            )', [$cutoff]);
+            $this->execute('DELETE FROM primer_deliveries WHERE last_seen < ?', [$cutoff]);
+            $this->execute("UPDATE settings SET $value = ? WHERE $option = ?", [$now, $marker]);
+        }
+        $pdo->commit();
     }
 
     public function query(int $projectId, array $filters, int $limit, int $offset): array
