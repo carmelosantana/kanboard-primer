@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## 1.2.0 — 2026-11-30
 
 - Primer's admin settings use Harbor's split layout and a single save bar for the default token budget and delivery log retention. Global docs have their own section.
 - Long revision comparisons keep their scrollable fallback in Primer's stylesheet.
