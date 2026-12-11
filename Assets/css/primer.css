@@ -97,3 +97,33 @@
     display: block;
     color: var(--muted-foreground, var(--color-medium, dimgray));
 }
+
+.primer-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .75rem;
+    margin-block: .75rem;
+}
+
+.primer-hint,
+.primer-empty {
+    margin-block: .5rem;
+    font-size: .8125rem;
+    color: var(--muted-foreground, var(--color-medium, dimgray));
+}
+
+.primer-preview-form {
+    margin-block-end: .75rem;
+}
+
+.primer-rendered {
+    box-sizing: border-box;
+    display: block;
+    border: 1px solid var(--border, var(--input-border-color, silver));
+    border-radius: var(--radius-md, 4px);
+}
+
+[data-primer-editor] fieldset {
+    margin-block-start: 1rem;
+}

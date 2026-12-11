@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1 — 2026-12-11
+
+- The MCP tool manifest declared an error code it did not list, so McpServer refused Primer's tools.
+- More space under the tabs, muted hints and a bordered preview.
+
 ## 1.2.0 — 2026-11-30
 
 - Primer's admin settings use Harbor's split layout and a single save bar for the default token budget and delivery log retention. Global docs have their own section.

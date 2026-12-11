@@ -12,12 +12,12 @@ $formatDate = static fn (int $date): string => gmdate('Y-m-d H:i:s', $date).' UT
     </div>
 <?php endif ?>
 <?php if ($canCurate): ?>
-    <div data-slot="toolbar">
+    <div data-slot="toolbar" class="primer-toolbar">
         <?= $this->url->link(t('New doc'), 'ContextController', 'create', ['plugin' => 'Primer', 'project_id' => $project['id']], false, 'btn btn-blue') ?>
     </div>
 <?php endif ?>
 <?php if (array_filter($groups) === []): ?>
-    <p><?= t('No context docs yet.') ?></p>
+    <p class="primer-empty"><?= t('No context docs yet.') ?></p>
 <?php endif ?>
 <?php foreach (array_filter($groups) as $layer => $docs): ?>
     <section class="primer-doc-group">

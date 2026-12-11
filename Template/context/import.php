@@ -36,9 +36,9 @@
     <?= $this->form->csrf() ?>
     <label for="primer-import-files"><?= $zip ? t('Markdown files or one ZIP archive') : t('Markdown files') ?></label>
     <input id="primer-import-files" name="files[]" type="file" accept="<?= $zip ? '.md,.zip' : '.md' ?>" multiple required aria-describedby="primer-import-limits">
-    <p id="primer-import-limits"><?= t('Markdown size limit: %d MiB.', $maxMiB) ?>
+    <p id="primer-import-limits" class="primer-hint"><?= t('Markdown size limit: %d MiB.', $maxMiB) ?>
         <?= $zip ? t('ZIP entry limit: %d.', $maxFiles) : '' ?></p>
-    <div data-slot="toolbar">
+    <div data-slot="toolbar" class="primer-toolbar">
         <button type="submit" class="btn btn-blue"><?= t('Import') ?></button>
         <?= $this->url->link(t('Back to Context'), 'ContextController', 'index', $params) ?>
     </div>

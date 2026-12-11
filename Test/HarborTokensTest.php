@@ -4,7 +4,7 @@ use PHPUnit\Framework\TestCase;
 
 final class HarborTokensTest extends TestCase
 {
-    private const KIT_TOKENS = ['--border', '--color-medium', '--input-border-color', '--muted-foreground'];
+    private const KIT_TOKENS = ['--border', '--color-medium', '--input-border-color', '--muted-foreground', '--radius-md'];
 
     public function testOwnCssHexOnlyAsTokenFallbacks(): void
     {

@@ -11,7 +11,7 @@ class PluginVersionTest extends Base
         $metadata = json_decode(file_get_contents(__DIR__.'/../plugin.json'), true, 512, JSON_THROW_ON_ERROR);
         $mcp = json_decode(file_get_contents(__DIR__.'/../docs/mcp-tools.json'), true, 512, JSON_THROW_ON_ERROR);
 
-        $this->assertSame('1.2.0', $metadata['version']);
+        $this->assertSame('1.2.1', $metadata['version']);
         $this->assertSame($metadata['version'], (new Plugin($this->container))->getPluginVersion());
         $this->assertSame($metadata['version'], $mcp['version']);
         $this->assertEquals(
