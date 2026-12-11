@@ -2,7 +2,7 @@
     <h2><?= t('Agent context') ?></h2>
 </div>
 
-<form method="get" action="<?= $this->text->e($this->url->dir()) ?>">
+<form class="primer-preview-form" method="get" action="<?= $this->text->e($this->url->dir()) ?>">
     <input type="hidden" name="controller" value="PreviewController">
     <input type="hidden" name="action" value="show">
     <input type="hidden" name="plugin" value="Primer">
@@ -26,7 +26,7 @@
         <?php endforeach ?>
     </ul>
 <?php else: ?>
-    <p><?= $this->text->e(t('Estimated tokens: %d', $bundle['tokens_estimate'])) ?></p>
+    <p class="primer-hint"><?= $this->text->e(t('Estimated tokens: %d', $bundle['tokens_estimate'])) ?></p>
     <?php if ($bundle['docs'] !== []): ?>
         <ul class="primer-preview-list">
             <?php foreach ($bundle['docs'] as $doc): ?>
@@ -35,7 +35,7 @@
         </ul>
     <?php endif ?>
     <h3><?= t('Rendered view') ?></h3>
-    <iframe sandbox title="<?= $this->text->e(t('Rendered context')) ?>" width="100%" height="480"
+    <iframe sandbox class="primer-rendered" title="<?= $this->text->e(t('Rendered context')) ?>" width="100%" height="480"
             srcdoc="<?= htmlspecialchars($rendered, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>"></iframe>
     <h3><?= t('Markdown') ?></h3>
     <pre data-primer-markdown><?= str_replace("\r", '&#13;', htmlspecialchars($bundle['markdown'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) ?></pre>

@@ -53,6 +53,7 @@ class McpContractTest extends Base
                 [$method, $errors] = $actions[$action->name];
                 $this->assertSame($method, $action->procedure);
                 $this->assertSame($errors, $action->errors);
+                $this->assertSame([], array_diff($action->errors, array_map('intval', array_keys(get_object_vars($manifest->errors)))), $action->name.' names an undeclared error');
                 $this->assertParametersMatch($procedure->getMethod($method), $action->params);
                 if ($action->name === 'deliveries') {
                     $this->assertSame(['project_id'], $action->params->required);
@@ -98,6 +99,8 @@ class McpContractTest extends Base
             -32001 => ['context_overflow', ['budget', 'usable', 'needed', 'docs']],
             -32002 => ['revision_conflict', ['doc_id', 'current_revision']],
             -32003 => ['secret_detected', ['patterns']],
+            // McpServer refuses a manifest whose actions name an error the map does not declare.
+            -32602 => ['invalid_params', []],
         ];
 
         $this->assertIsObject($errors);

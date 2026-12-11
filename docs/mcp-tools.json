@@ -1,6 +1,6 @@
 {
     "plugin": "Primer",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "tools": [
         {
             "name": "context_read",
@@ -89,6 +89,10 @@
         "-32003": {
             "message": "secret_detected",
             "data": ["patterns"]
+        },
+        "-32602": {
+            "message": "invalid_params",
+            "data": []
         }
     }
 }
