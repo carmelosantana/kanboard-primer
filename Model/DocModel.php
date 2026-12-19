@@ -199,11 +199,20 @@ class DocModel extends Base
         return $row === false ? null : $row;
     }
 
-    public function history(int $docId): array
+    /** The doc when it is live, curated and owned by a project: what the Context tab edits. */
+    public function projectDoc(int $docId): ?array
     {
+        $doc = $this->get($docId);
+
+        return $doc === null || $doc['project_id'] === null || $doc['kind'] !== 'curated' || (int) $doc['is_removed'] !== 0 ? null : $doc;
+    }
+
+    public function history(int $docId, ?int $limit = null, int $offset = 0): array
+    {
+        $page = $limit === null ? '' : " LIMIT $limit OFFSET $offset";
         return $this->query('SELECT r.number, r.creator_id, r.created_at, r.hash, u.username
             FROM primer_revisions r LEFT JOIN users u ON u.id = r.creator_id
-            WHERE r.doc_id = ? ORDER BY r.number DESC', [$docId])->fetchAll(PDO::FETCH_ASSOC);
+            WHERE r.doc_id = ? ORDER BY r.number DESC'.$page, [$docId])->fetchAll(PDO::FETCH_ASSOC);
     }
 
     public function remove(int $docId): bool

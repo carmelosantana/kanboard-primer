@@ -653,7 +653,7 @@ class ProcedureTest extends Base
             'expected_revision' => null,
         ]);
         $id = $result['doc_id'];
-        $this->assertSame(['doc_id' => $id, 'revision' => 1], $result);
+        $this->assertSame(['doc_id' => $id, 'revision' => 1], array_diff_key($result, ['review_url' => true]));
 
         $this->now++;
         $secondHeading = '### '.gmdate('c', $this->now).' — bot';

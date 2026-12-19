@@ -149,7 +149,7 @@ final class PrimerApiModel extends Base
         ];
     }
 
-    public function listDocs(mixed $projectId, mixed $query): array
+    public function listDocs(mixed $projectId, mixed $query, ?int $limit = null, int $offset = 0): array
     {
         $userId = $this->requireUser();
         $projectId = $this->integer($projectId, 'project_id') ?: null;
@@ -168,7 +168,7 @@ final class PrimerApiModel extends Base
         $now = ($this->primerClock)();
         $attachments = new AttachmentModel($this->container);
         $rows = [];
-        foreach ($matches as $doc) {
+        foreach (array_slice($matches, $offset, $limit) as $doc) {
             $rows[] = [
                 'id' => (int) $doc['id'],
                 'title' => $doc['title'],
@@ -192,16 +192,40 @@ final class PrimerApiModel extends Base
             throw new InvalidArgumentException('scope_type and body must be strings.');
         }
 
-        return (new NoteModel($this->container))->append(
-            $scopeType,
-            $this->integer($scopeId, 'scope_id'),
-            $body,
-            $this->integer($expectedRevision ?? 0, 'expected_revision'),
-            $userId
-        );
+        $scopeId = $this->integer($scopeId, 'scope_id');
+        $notes = new NoteModel($this->container);
+        $result = $notes->append($scopeType, $scopeId, $body, $this->integer($expectedRevision ?? 0, 'expected_revision'), $userId);
+
+        return $result + ['review_url' => $this->helper->url->to('NoteController', 'panel', [
+            'plugin' => 'Primer', 'project_id' => $notes->scopeProject($scopeType, $scopeId),
+            'scope_type' => $scopeType, 'scope_id' => $scopeId,
+        ], '', true)];
+    }
+
+    /** The revisions of a live curated project doc, as on its history page. */
+    public function history(mixed $docId, int $limit, int $offset): array
+    {
+        $userId = $this->requireUser();
+        $doc = $this->primerDocModel->projectDoc($this->integer($docId, 'doc_id'));
+        if ($doc === null) {
+            throw new AccessDeniedException();
+        }
+        $this->requireRead($userId, (int) $doc['project_id']);
+
+        return $this->primerDocModel->history((int) $doc['id'], $limit, $offset);
     }
 
     public function contextExport(mixed $projectId): array
+    {
+        return (new Porter($this->container))->export($this->exportProject($projectId));
+    }
+
+    public function exportPage(mixed $projectId, int $limit, int $offset, int $maxBytes): array
+    {
+        return (new Porter($this->container))->page($this->exportProject($projectId), $limit, $offset, $maxBytes);
+    }
+
+    private function exportProject(mixed $projectId): int
     {
         $userId = $this->requireUser();
         $projectId = $this->integer($projectId, 'project_id');
@@ -212,7 +236,7 @@ final class PrimerApiModel extends Base
             throw new AccessDeniedException();
         }
 
-        return (new Porter($this->container))->export($projectId);
+        return $projectId;
     }
 
     public function deliveries(

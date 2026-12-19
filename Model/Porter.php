@@ -10,31 +10,46 @@ final class Porter extends Base
 {
     public function export(int $projectId): array
     {
+        return ['files' => $this->page($projectId)['files']];
+    }
+
+    /** One page of the export. File names are unique across the whole project, so they do not depend on the page. */
+    public function page(int $projectId, ?int $limit = null, int $offset = 0, int $maxBytes = PHP_INT_MAX): array
+    {
         $now = ($this->primerClock)();
         $attachments = new AttachmentModel($this->container);
         $docs = $this->curatedDocs($projectId)->findAll();
         usort($docs, static fn (array $a, array $b): int => strcmp($a['title'], $b['title']) ?: $a['id'] <=> $b['id']);
         $files = [];
         $paths = [];
-        foreach ($docs as $row) {
-            $id = (int) $row['id'];
-            $doc = $this->primerDocModel->get($id);
-            if ($doc === null || (int) $doc['is_removed'] !== 0) {
-                continue;
-            }
-            $metadata = $this->frontmatter($doc, $attachments->liveAt($id, $now));
-            $title = mb_strtolower($doc['title'], 'UTF-8');
+        foreach ($docs as $index => $row) {
+            $title = mb_strtolower($row['title'], 'UTF-8');
             $slug = trim(preg_replace('/[^\p{L}\p{N}]+/u', '-', $title), '-');
             $slug = $slug === '' ? 'doc' : $slug;
             $path = $slug.'.md';
             for ($suffix = 2; isset($paths[$path]); $suffix++) {
                 $path = $slug.'-'.$suffix.'.md';
             }
-            $paths[$path] = true;
-            $files[] = ['path' => $path, 'content' => Frontmatter::write($metadata, $doc['revision']['body'])];
+            $paths[$path] = $index;
         }
+        $bytes = 0;
+        foreach (array_slice($paths, $offset, $limit) as $path => $index) {
+            $id = (int) $docs[$index]['id'];
+            $doc = $this->primerDocModel->get($id);
+            if ($doc === null || (int) $doc['is_removed'] !== 0) {
+                continue;
+            }
+            $metadata = $this->frontmatter($doc, $attachments->liveAt($id, $now));
+            $content = Frontmatter::write($metadata, $doc['revision']['body']);
+            $bytes += strlen($content);
+            if ($files !== [] && $bytes > $maxBytes) {
+                return ['files' => $files, 'next_offset' => $index];
+            }
+            $files[] = ['path' => $path, 'content' => $content];
+        }
+        $end = $limit === null ? count($docs) : $offset + $limit;
 
-        return ['files' => $files];
+        return ['files' => $files, 'next_offset' => $end < count($docs) ? $end : null];
     }
 
     public static function concatenate(array $files): string
