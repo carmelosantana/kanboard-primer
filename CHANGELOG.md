@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0 — 2026-12-19
+
+- **MCP tools describe themselves.** Agents now see what every argument of `context_read` and `context_write` means, its type and its limits.
+- **Read-only tokens can read context.** They may call every `context_read` action. Their `get` writes no delivery row and answers `logged: false`.
+- **Revision history.** `context_read` has a `history` action with the revisions, authors and hashes of a project doc.
+- **Bounded answers.** Over MCP, `list` and `export` return 50 entries unless you ask for up to 100 with `limit`. `export` also stops at 256 KiB and says where to continue. `doc` returns long bodies in parts of 64 KiB. JSON-RPC callers still get everything at once.
+- **Overflow in words.** When required docs do not fit the budget, the MCP error names the tokens needed and the largest docs. JSON-RPC keeps `-32001` with its data.
+- Note appends also return `review_url`, where a project member promotes the note.
+- The tool manifest moved to `mcp-tools.json` in the plugin folder. It needs McpServer 0.7.0. An older McpServer hides both Primer tools, so upgrade it first. Primer works the same without McpServer.
+- Over MCP, send numbers as numbers, leave out empty arguments, and send Unix times in quotes.
+
 ## 1.2.1 — 2026-12-11
 
 - The MCP tool manifest declared an error code it did not list, so McpServer refused Primer's tools.

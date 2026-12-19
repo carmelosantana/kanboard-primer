@@ -32,7 +32,7 @@ JSON-RPC (personal API token, Basic `username:token`; all calls are limited by t
 | `contextGet` | `task_id` or `project_id` (+ `swimlane_id`), `budget?`, `as_of?` | `{markdown, tokens_estimate, budget, as_of, docs}` |
 | `contextDocGet` | `doc_id` or (`project_id`, `title`), `revision?` | `{id, title, revision, hash, frontmatter, body}` |
 | `contextDocList` | `project_id`, `query?` (full-text search) | doc summaries with attachments and validity |
-| `contextNoteAppend` | `scope_type` (`project`, `swimlane`, `task`), `scope_id`, `body`, `expected_revision` (0 for the first append) | `{doc_id, revision}` |
+| `contextNoteAppend` | `scope_type` (`project`, `swimlane`, `task`), `scope_id`, `body`, `expected_revision` (0 for the first append) | `{doc_id, revision, review_url}` |
 | `contextExport` | `project_id` | `{files: [{path, content}]}` |
 | `contextDeliveries` | `project_id`, `task_id?`, `user_id?`, `since?`, `until?`, `limit?`, `offset?` | `{deliveries, total}` |
 
@@ -41,8 +41,23 @@ JSON-RPC (personal API token, Basic `username:token`; all calls are limited by t
 - Errors carry `data`: `-32001 context_overflow` (`{budget, usable, needed, docs}`), `-32002 revision_conflict` (`{doc_id, current_revision}`), `-32003 secret_detected` (the matched pattern names).
 - Note appends allow up to 64 KiB per entry body, 1 MiB of stored entries per notes document, and 64 MiB per user per project across active notes documents. Stored bytes include Primer's formatting. If notes are full, ask a project manager to remove old notes to free project quota.
 - When `contextDocGet` receives both `doc_id` and a nonzero `project_id`, the document must belong to that project; fetch a global doc without `project_id`. For a notes document, `contextDocGet` returns the entries through the requested revision and a SHA-256 hash of that rebuilt body before the unverified header is added.
-- With the suite's McpServer plugin, the same calls are the tools `context_read` (`get`, `doc`, `list`, `export`, `deliveries`) and `context_write` (`note_append`). [`docs/mcp-tools.json`](docs/mcp-tools.json) is the contract McpServer reads.
 - **Local models:** call `contextGet` with `budget` below the model's context window. Starting points: 2–3k for an 8k model, 8k for a 32k model. These are not yet measured.
+
+### MCP tools
+
+With McpServer 0.7.0 or newer, agents get two tools. [`mcp-tools.json`](mcp-tools.json) is the contract McpServer reads.
+
+| Tool | Actions | Who |
+|---|---|---|
+| `context_read` | `get`, `doc`, `list`, `history` | Project viewers and above, read-only tokens too |
+| | `export`, `deliveries` | Project members and above, read-only tokens too |
+| `context_write` | `note_append` to your own notes | Project viewers and above |
+
+- Results match the JSON-RPC procedures, with these additions. `get` says whether the delivery was `logged`. `doc` returns at most 64 KiB of the body, with `body_bytes` and the `next_body_offset` to continue from. `export` stops at 256 KiB and returns `next_offset`.
+- `list`, `history` and `export` return 50 rows unless you ask for up to 100 with `limit`. In `list`, a full page means there may be more.
+- When the required docs do not fit, `get` fails with a message that starts with `context_overflow` and names the tokens needed and the largest docs. Only JSON-RPC callers get the structured data.
+- Send dates as strings: ISO 8601, or Unix seconds in quotes.
+- Curated docs, attachments, rules and imports stay with people. An agent appends a note, and a project member promotes it at `review_url`.
 
 ## For people
 
@@ -56,7 +71,7 @@ Roles: viewers (agents included) read and append notes, members curate and promo
 
 ## Delivery log
 
-When an agent requests a bundle through `contextGet` or the MCP `context_read` action `get`, Primer records the caller, project, swimlane and task, any replay date, the budget and token estimates, elapsed time, and whether the bundle fit or overflowed. Successful deliveries include document revision references and hashes of included provider sections. The log omits document titles, bodies, provider text, and exception messages. Opening a task sidebar preview does not create a delivery.
+When an agent requests a bundle through `contextGet` or the MCP `context_read` action `get`, Primer records the caller, project, swimlane and task, any replay date, the budget and token estimates, elapsed time, and whether the bundle fit or overflowed. Successful deliveries include document revision references and hashes of included provider sections. The log omits document titles, bodies, provider text, and exception messages. Opening a task sidebar preview does not create a delivery. Neither does a `get` with a read-only MCP token, which may not cause a write: its answer says `logged: false`.
 
 Project members, project managers, and app admins can open **What agents saw** from a task sidebar or use the **Deliveries** tab under the project's **Context** tab. The project view supports filtering by task and user and downloading the filtered rows with **Download JSONL**. The same roles can query the log through `contextDeliveries` or the MCP `context_read` action `deliveries`. API results are newest first. The `since` and `until` filters accept ISO 8601 dates or Unix seconds and use each delivery's last-seen time. The default page size is 100, the maximum is 500, and `offset` stops at 10,000; narrow with `since` and `until` to reach older rows. A JSONL download writes at most 10,000 rows, then a final `{"truncated":true,"max_rows":10000}` line when more matched.
 
@@ -77,7 +92,7 @@ The **Delivery log retention (days)** setting under **Settings → Primer** uses
   ]]);
   ```
 
-  Output is rendered at request time and never stored. A provider that throws or returns a non-string is marked `· unavailable (ExceptionClass)` and the bundle still returns. An `as_of` replay lists providers as `· live, not replayable` without calling them.
+  Output is rendered at request time and never stored. A provider must not write anything: read-only MCP tokens can trigger it. A provider that throws or returns a non-string is marked `· unavailable (ExceptionClass)` and the bundle still returns. An `as_of` replay lists providers as `· live, not replayable` without calling them.
 - **Embeds.** `![[type:id@version]]` in a doc body calls `primer:embed` listeners with (`type`, `id`, `version`); the first non-empty string wins. With no answer it becomes a plain link. Embeds inside code spans and fenced blocks are left as written.
 
 ## Security model

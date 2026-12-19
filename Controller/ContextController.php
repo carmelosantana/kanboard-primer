@@ -113,8 +113,8 @@ class ContextController extends BaseController
 
     private function projectDoc(string $action): array
     {
-        $doc = $this->primerDocModel->get($this->request->getIntegerParam('doc_id'));
-        if ($doc === null || $doc['project_id'] === null || $doc['kind'] !== 'curated' || (int) $doc['is_removed'] !== 0) {
+        $doc = $this->primerDocModel->projectDoc($this->request->getIntegerParam('doc_id'));
+        if ($doc === null) {
             throw new AccessForbiddenException();
         }
         $this->requireAccess((int) $doc['project_id'], $action);

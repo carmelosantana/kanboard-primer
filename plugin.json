@@ -1,7 +1,7 @@
 {
     "name": "Primer",
     "description": "Curate and bundle Markdown context for Kanboard tasks.",
-    "version": "1.2.1",
+    "version": "1.3.0",
     "author": "Carmelo Santana",
     "homepage": "https://github.com/carmelosantana/kanboard-primer",
     "license": "MIT",
@@ -17,6 +17,11 @@
             "plugin": "Broadside",
             "min_version": "1.0.0",
             "reason": "artifact embeds and the Markdown renderer"
+        },
+        {
+            "plugin": "McpServer",
+            "min_version": "0.7.0",
+            "reason": "Serves context to agents, also with read-only tokens."
         }
     ]
 }

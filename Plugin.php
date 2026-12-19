@@ -8,6 +8,7 @@ use Kanboard\Plugin\Primer\Model\Access;
 use Kanboard\Plugin\Primer\Model\Clock;
 use Kanboard\Plugin\Primer\Model\DeliveryLog;
 use Kanboard\Plugin\Primer\Model\DocModel;
+use Kanboard\Plugin\Primer\Model\McpContext;
 use Kanboard\Plugin\Primer\Model\Packer;
 use Kanboard\Plugin\Primer\Model\PrimerApiModel;
 use Kanboard\Plugin\Primer\Model\Providers;
@@ -125,6 +126,21 @@ class Plugin extends Base
         }
     }
 
+    /** Called by McpServer, which checks the caller's token first. See mcp-tools.json. */
+    public function getMcpHandlers(): array
+    {
+        $context = new McpContext($this->container);
+
+        return [
+            'contextGet' => $context->get(...),
+            'contextDoc' => $context->doc(...),
+            'contextList' => $context->list(...),
+            'contextHistory' => $context->history(...),
+            'contextExport' => $context->export(...),
+            'contextDeliveries' => $context->deliveries(...),
+        ];
+    }
+
     public function getPluginName(): string
     {
         return 'Primer';
@@ -132,7 +148,7 @@ class Plugin extends Base
 
     public function getPluginVersion(): string
     {
-        return '1.2.1';
+        return '1.3.0';
     }
 
     public function getPluginAuthor(): string
