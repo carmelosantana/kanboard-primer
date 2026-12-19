@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 — Unreleased
+## 1.3.0 — 2026-12-19
 
 - **MCP tools describe themselves.** Agents now see what every argument of `context_read` and `context_write` means, its type and its limits.
 - **Read-only tokens can read context.** They may call every `context_read` action. Their `get` writes no delivery row and answers `logged: false`.
